@@ -80,7 +80,7 @@ internal class ChatImpl @Inject constructor(
     private val ioScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var reconnectJob: Job? = null
     private val firstMessageMutex = Mutex()
-    private var firstMessageGate: CompletableDeferred<Unit>? = null
+    private var firstMessageGate: CompletableDeferred<Unit>? = CompletableDeferred(Unit)
 
     private var chatInited: ChatInited? = null
     private var offlineFormToChat = false
@@ -314,17 +314,20 @@ internal class ChatImpl @Inject constructor(
                 }
             }
             val configuration = userInfoRepository.getConfiguration()
-            val response = apiRepository.sendFile(
-                configuration,
-                UsedeskFileInfo(
-                    fileMessage.file.content.toUri(),
-                    fileMessage.file.type,
-                    fileMessage.file.name
-                ),
-                fileMessage.localId,
-                progressFlow
-            )
-            progressJob.cancel()
+            val response = try {
+                apiRepository.sendFile(
+                    configuration,
+                    UsedeskFileInfo(
+                        fileMessage.file.content.toUri(),
+                        fileMessage.file.type,
+                        fileMessage.file.name
+                    ),
+                    fileMessage.localId,
+                    progressFlow
+                )
+            } finally {
+                progressJob.cancel()
+            }
             when (response) {
                 is SendFileResponse.Done -> {
                     cachedMessagesRepository.removeNotSentMessage(fileMessage.localId)
@@ -370,17 +373,20 @@ internal class ChatImpl @Inject constructor(
             } ?: break
             gate.await()
         }
-        val success = task()
-        ownGate?.let { gate ->
-            if (success) {
-                delay(FIRST_MESSAGE_DELAY)
-            }
-            firstMessageMutex.withLock {
-                if (success && firstMessageGate === gate) {
-                    firstMessageGate = null
+        try {
+            val success = task()
+            ownGate?.let { gate ->
+                if (success) {
+                    delay(FIRST_MESSAGE_DELAY)
+                    firstMessageMutex.withLock {
+                        if (firstMessageGate === gate) {
+                            firstMessageGate = null
+                        }
+                    }
                 }
-                gate.complete(Unit)
             }
+        } finally {
+            ownGate?.complete(Unit)
         }
     }
 

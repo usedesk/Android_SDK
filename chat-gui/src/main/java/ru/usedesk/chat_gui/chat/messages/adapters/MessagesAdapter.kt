@@ -17,6 +17,7 @@ import android.widget.TextView
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.core.text.HtmlCompat
+import androidx.core.view.children
 import androidx.core.view.isVisible
 import androidx.core.view.marginBottom
 import androidx.core.view.marginLeft
@@ -165,8 +166,8 @@ internal class MessagesAdapter(
             dateBinding.rootView.y = 0f
             dateBinding.rootView.visibility = View.INVISIBLE
 
-            items.indices.asSequence()
-                .mapNotNull(recyclerView::findViewHolderForAdapterPosition)
+            recyclerView.children
+                .map(recyclerView::getChildViewHolder)
                 .filterIsInstance<DateViewHolder>()
                 .forEach { it.binding.rootView.visibility = View.VISIBLE }
 

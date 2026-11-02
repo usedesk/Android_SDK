@@ -34,7 +34,11 @@ interface UsedeskActionListener {
                 val newMessages = mutableListOf<UsedeskMessage>()
                 val updatedMessages = mutableListOf<UsedeskMessage>()
                 val oldMessagesMap = oldMessages?.associateBy { it.id } ?: mapOf()
+                val newMessageIds = hashSetOf<String>()
+                val newClientLocalIds = hashSetOf<String>()
                 newModel.messages.forEach { message ->
+                    newMessageIds.add(message.id)
+                    (message as? UsedeskMessageOwner.Client)?.localId?.let(newClientLocalIds::add)
                     when (oldMessagesMap[message.id]) {
                         null -> newMessages.add(message)
                         message -> Unit
@@ -42,7 +46,10 @@ interface UsedeskActionListener {
                     }
                 }
                 val removedMessages = oldMessages
-                    ?.filter { oldMessage -> newModel.messages.all { !oldMessage.isIdEquals(it) } }
+                    ?.filter { oldMessage ->
+                        oldMessage.id !in newMessageIds &&
+                                (oldMessage as? UsedeskMessageOwner.Client)?.localId !in newClientLocalIds
+                    }
                     ?: listOf()
                 onModel(
                     newModel,
@@ -53,10 +60,6 @@ interface UsedeskActionListener {
             }
         }
     }
-
-    private fun UsedeskMessage.isIdEquals(other: UsedeskMessage) = id == other.id ||
-            this is UsedeskMessageOwner.Client && other is UsedeskMessageOwner.Client
-            && localId == other.localId
 }
 
 @Deprecated(

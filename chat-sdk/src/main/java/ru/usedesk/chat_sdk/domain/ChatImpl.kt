@@ -731,7 +731,7 @@ internal class ChatImpl @Inject constructor(
         userInfoRepository.setClientToken(chatInited.token)
 
         val model = modelFlow.value
-        val ids = model.messages.map(UsedeskMessage::id)
+        val ids = model.messages.mapTo(hashSetOf(), UsedeskMessage::id)
         val filteredMessages = chatInited.messages.filter { it.id !in ids }
         val notSentMessages = cachedMessagesRepository.getNotSentMessages()
             .mapNotNull { it as? UsedeskMessage }

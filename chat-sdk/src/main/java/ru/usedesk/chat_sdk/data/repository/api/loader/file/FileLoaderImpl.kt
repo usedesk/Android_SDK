@@ -9,6 +9,7 @@ import ru.usedesk.common_sdk.api.UsedeskApiRepository.Companion.valueOrNull
 import ru.usedesk.common_sdk.utils.UsedeskFileUtil.getFileName
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 
 private const val CHAT_CACHE_PATH = "usedesk/chat"
@@ -26,7 +27,7 @@ internal class FileLoaderImpl @Inject constructor(
                 val directory = requireNotNull(cacheDirectory())
                 check(directory.mkdirs() || directory.isDirectory)
                 val fileName = contentResolver.getFileName(uri)
-                val name = "${System.currentTimeMillis()}${fileName.hashCode()}"
+                val name = "${System.currentTimeMillis()}_${fileCounter.incrementAndGet()}"
                 val newFileName = fileName.replaceBeforeLast(
                     '.',
                     name,
@@ -65,5 +66,9 @@ internal class FileLoaderImpl @Inject constructor(
             }
             else -> null
         }
+    }
+
+    companion object {
+        private val fileCounter = AtomicLong()
     }
 }

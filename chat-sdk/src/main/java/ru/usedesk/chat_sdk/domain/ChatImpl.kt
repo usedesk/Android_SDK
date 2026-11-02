@@ -3,6 +3,7 @@ package ru.usedesk.chat_sdk.domain
 import androidx.core.net.toUri
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -105,19 +106,19 @@ internal class ChatImpl @Inject constructor(
             additionalFieldsInteractor.initAdditionalFields()
         }
 
-        ioScope.launch {
+        ioScope.launch(start = CoroutineStart.UNDISPATCHED) {
             toSendRepository.toSendFlow.collect {
                 it.prepareToSend()
             }
         }
 
-        ioScope.launch {
+        ioScope.launch(start = CoroutineStart.UNDISPATCHED) {
             toSendRepository.toSendTextFlow.collect {
                 doSendText(it)
             }
         }
 
-        ioScope.launch {
+        ioScope.launch(start = CoroutineStart.UNDISPATCHED) {
             toSendRepository.toSendFileFlow.collect {
                 doSendFile(it)
             }

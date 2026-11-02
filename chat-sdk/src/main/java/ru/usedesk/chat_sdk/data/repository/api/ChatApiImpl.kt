@@ -313,12 +313,16 @@ internal class ChatApiImpl @Inject constructor(
                 side,
                 side
             )
-            originalBitmap.recycle()
+            if (originalBitmap !== quadBitmap) {
+                originalBitmap.recycle()
+            }
             val avatarBitmap = quadBitmap.scale(
                 width = AVATAR_SIZE,
                 height = AVATAR_SIZE
             )
-            quadBitmap.recycle()
+            if (quadBitmap !== avatarBitmap) {
+                quadBitmap.recycle()
+            }
             avatarBitmap.compress(
                 Bitmap.CompressFormat.JPEG,
                 100,

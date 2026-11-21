@@ -21,6 +21,7 @@ import ru.usedesk.chat_sdk.entity.UsedeskMessageClientText
 import ru.usedesk.chat_sdk.entity.UsedeskMessageClientVideo
 import ru.usedesk.chat_sdk.entity.UsedeskMessageDraft
 import ru.usedesk.chat_sdk.entity.UsedeskMessageOwner
+import ru.usedesk.common_sdk.api.UsedeskApiRepository.Companion.valueOrNull
 import java.nio.charset.StandardCharsets
 import java.util.Calendar
 
@@ -64,6 +65,23 @@ internal class MessagesRepository(
         }
     }
 
+    suspend fun enqueueDraft(messages: List<UsedeskMessageOwner.Client>) = mutex.withLock {
+        sharedPreferences.initIfNeeded()
+        if (messages.isEmpty() && messageDraft == UsedeskMessageDraft()) return@withLock
+        for (message in messages) {
+            if (configuration.cacheMessagesWithFile || message is UsedeskMessageClientText) {
+                notSentMessages[message.localId] = toMessage(message)
+            }
+        }
+        messageDraft = UsedeskMessageDraft()
+        sharedPreferences.edit {
+            putString(NOT_SENT_MESSAGES_KEY, gson.toJson(notSentMessages.values))
+            remove(DRAFT_TEXT_KEY)
+            remove(DRAFT_FILES_KEY)
+            remove(DRAFT_ATTACHMENTS_KEY)
+        }
+    }
+
     override suspend fun removeNotSentMessage(localId: String) {
         mutex.withLock {
             sharedPreferences.run {
@@ -95,12 +113,15 @@ internal class MessagesRepository(
                     if (oldMessageDraft.text != messageDraft.text) {
                         putString(DRAFT_TEXT_KEY, messageDraft.text)
                     }
-                    if (configuration.cacheMessagesWithFile && oldMessageDraft.files != messageDraft.files) {
-                        putStringSet(
-                            DRAFT_FILES_KEY, messageDraft.files.map {
-                                it.uri.toString()
-                            }.toSet()
-                        )
+                    if (!configuration.cacheMessagesWithFile) {
+                        remove(DRAFT_FILES_KEY)
+                        remove(DRAFT_ATTACHMENTS_KEY)
+                    } else if (oldMessageDraft.files != messageDraft.files) {
+                        val attachments = messageDraft.files.map {
+                            DraftAttachment(it.uri.toString(), it.type, it.name)
+                        }
+                        putString(DRAFT_ATTACHMENTS_KEY, gson.toJson(attachments))
+                        remove(DRAFT_FILES_KEY)
                     }
                 }
             }
@@ -139,22 +160,17 @@ internal class MessagesRepository(
                 }
             }
             val draftText = getString(DRAFT_TEXT_KEY, "") ?: ""
-            val draftFiles = getStringSet(DRAFT_FILES_KEY, setOf()) ?: setOf()
-            messageDraft = UsedeskMessageDraft(
-                draftText,
-                draftFiles.mapNotNull {
-                    try {
-                        val uri = it.toUri()
-                        UsedeskFileInfo.create(
-                            appContext,
-                            uri
-                        )
-                    } catch (e: Exception) {
-                        e.printStackTrace()
-                        null
-                    }
+            val attachments = getString(DRAFT_ATTACHMENTS_KEY, null)
+            val files = if (attachments == null) {
+                getStringSet(DRAFT_FILES_KEY, emptySet()).orEmpty().mapNotNull {
+                    valueOrNull { UsedeskFileInfo.create(appContext, it.toUri()) }
                 }
-            )
+            } else {
+                gson.fromJson(attachments, Array<DraftAttachment>::class.java).map {
+                    UsedeskFileInfo(it.uri.toUri(), it.type, it.name)
+                }
+            }
+            messageDraft = UsedeskMessageDraft(draftText, files)
         }
     }
 
@@ -231,8 +247,15 @@ internal class MessagesRepository(
         private const val LOCAL_ID_KEY = "localIdKey"
         private const val NOT_SENT_MESSAGES_KEY = "notSentMessagesKey"
         private const val DRAFT_TEXT_KEY = "draftTextKey"
+        private const val DRAFT_ATTACHMENTS_KEY = "draftAttachments"
         private const val DRAFT_FILES_KEY = "draftFilesKey"
     }
+
+    private class DraftAttachment(
+        @SerializedName("uri") val uri: String,
+        @SerializedName("type") val type: String,
+        @SerializedName("name") val name: String
+    )
 
     private class NotSentMessage(
         @SerializedName("local_id") val localId: String,

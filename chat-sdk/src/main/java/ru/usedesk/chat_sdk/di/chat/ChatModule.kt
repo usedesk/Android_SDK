@@ -29,6 +29,13 @@ internal interface ChatModule
 @Module
 internal class ChatModuleProvides {
     @[Provides ChatScope]
+    fun cachedMessagesRepository(
+        configuration: UsedeskChatConfiguration,
+        storage: UsedeskMessagesRepository,
+        fileLoader: FileLoader
+    ): CachedMessagesRepository = CachedMessagesRepositoryImpl.open(configuration, storage, fileLoader)
+
+    @[Provides ChatScope]
     fun provideMessagesRepository(
         customMessagesRepository: UsedeskCustom<UsedeskMessagesRepository>,
         appContext: Context,
@@ -50,9 +57,6 @@ internal interface ChatModuleBinds {
 
     @[Binds ChatScope]
     fun chatInteractor(interactor: ChatImpl): UsedeskChat
-
-    @[Binds ChatScope]
-    fun cachedMessagesRepository(interactor: CachedMessagesRepositoryImpl): CachedMessagesRepository
 
     @[Binds ChatScope]
     fun formRepository(repository: FormRepositoryImpl): FormRepository

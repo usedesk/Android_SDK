@@ -246,7 +246,7 @@ internal class ChatApiImpl @Inject constructor(
             val request = SendFile.Request(
                 token = configuration.clientToken,
                 messageId = messageId,
-                file = fileInfo.uri
+                file = UsedeskMultipartConverter.UploadFile(fileInfo.uri, fileInfo.name, fileInfo.type)
             )
 
             val response = doRequestMultipart(

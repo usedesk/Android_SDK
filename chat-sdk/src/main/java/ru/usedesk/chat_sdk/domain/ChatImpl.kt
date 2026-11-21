@@ -1,6 +1,7 @@
 package ru.usedesk.chat_sdk.domain
 
 import androidx.core.net.toUri
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -8,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,6 +22,7 @@ import kotlinx.coroutines.sync.withLock
 import ru.usedesk.chat_sdk.data.repository.AdditionalFieldsInteractor
 import ru.usedesk.chat_sdk.data.repository.AdditionalFieldsRepository
 import ru.usedesk.chat_sdk.data.repository.InitClientMessageRepository
+import ru.usedesk.chat_sdk.data.repository.QueuedMessage
 import ru.usedesk.chat_sdk.data.repository.ToSend
 import ru.usedesk.chat_sdk.data.repository.ToSendRepository
 import ru.usedesk.chat_sdk.data.repository.api.ChatApi
@@ -32,6 +35,7 @@ import ru.usedesk.chat_sdk.data.repository.form.FormRepository
 import ru.usedesk.chat_sdk.data.repository.form.FormRepository.LoadFormResponse
 import ru.usedesk.chat_sdk.data.repository.form.FormRepository.SendFormResponse
 import ru.usedesk.chat_sdk.data.repository.messages.CachedMessagesRepository
+import ru.usedesk.chat_sdk.data.repository.messages.withFileStatus
 import ru.usedesk.chat_sdk.data.repository.thumbnail.ThumbnailRepository
 import ru.usedesk.chat_sdk.di.Release
 import ru.usedesk.chat_sdk.domain.UsedeskChat.IFileUploadProgressListener
@@ -44,21 +48,17 @@ import ru.usedesk.chat_sdk.entity.UsedeskFileInfo
 import ru.usedesk.chat_sdk.entity.UsedeskForm
 import ru.usedesk.chat_sdk.entity.UsedeskMessage
 import ru.usedesk.chat_sdk.entity.UsedeskMessageAgentText
-import ru.usedesk.chat_sdk.entity.UsedeskMessageClientAudio
-import ru.usedesk.chat_sdk.entity.UsedeskMessageClientFile
-import ru.usedesk.chat_sdk.entity.UsedeskMessageClientImage
 import ru.usedesk.chat_sdk.entity.UsedeskMessageClientText
-import ru.usedesk.chat_sdk.entity.UsedeskMessageClientVideo
 import ru.usedesk.chat_sdk.entity.UsedeskMessageDraft
 import ru.usedesk.chat_sdk.entity.UsedeskMessageOwner
 import ru.usedesk.chat_sdk.entity.UsedeskOfflineForm
 import ru.usedesk.chat_sdk.entity.UsedeskOfflineFormSettings
 import ru.usedesk.chat_sdk.entity.UsedeskOfflineFormSettings.WorkType
 import ru.usedesk.common_sdk.entity.UsedeskEvent
+import javax.inject.Inject
 import java.util.Calendar
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
-import javax.inject.Inject
 
 internal class ChatImpl @Inject constructor(
     private val apiRepository: ChatApi,
@@ -82,6 +82,7 @@ internal class ChatImpl @Inject constructor(
     private val ioScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var reconnectJob: Job? = null
     private val firstMessageMutex = Mutex()
+    private val outboxMutex = Mutex()
     private var firstMessageGate: CompletableDeferred<Unit>? = CompletableDeferred(Unit)
 
     private var chatInited: ChatInited? = null
@@ -235,13 +236,22 @@ internal class ChatImpl @Inject constructor(
 
     private suspend fun ToSend.prepareToSend() {
         when (this) {
+            is ToSend.Draft -> {
+                val queued = try {
+                    messages.await()
+                } catch (e: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    return
+                }
+                queued.forEach { sendPrepared(it) }
+            }
             is ToSend.File -> {
-                val sendingMessage = cachedMessagesRepository.createSendingMessage(
-                    file,
-                    getNextLocalId(localId)
-                )
-                onMessagesNew(new = listOf(sendingMessage))
-                toSendRepository.toSendFile(sendingMessage)
+                val queued = outboxMutex.withLock {
+                    cachedMessagesRepository.queueFile(file, getNextLocalId(localId)).also {
+                        onMessagesNew(new = listOf(it.message as UsedeskMessage))
+                    }
+                }
+                sendPrepared(queued)
             }
             is ToSend.Text -> {
                 val message = this.text.trim()
@@ -250,6 +260,30 @@ internal class ChatImpl @Inject constructor(
                     onMessagesNew(new = listOf(sendingMessage))
                     sendText(sendingMessage)
                 }
+            }
+        }
+    }
+
+    private suspend fun sendPrepared(queued: QueuedMessage) {
+        when (val message = queued.message) {
+            is UsedeskMessageClientText -> toSendRepository.toSendText(message)
+            is UsedeskMessage.File -> {
+                val pending = queued.copy
+                val ready = if (pending == null) message else {
+                    val uri = try {
+                        pending.await()
+                    } catch (e: CancellationException) {
+                        currentCoroutineContext().ensureActive()
+                        null
+                    }
+                    if (uri == null) {
+                        onMessageUpdate(message.withFileStatus(UsedeskMessageOwner.Client.Status.SEND_FAILED))
+                        return
+                    }
+                    message.withFileStatus(message.status, message.file.copy(content = uri.toString()))
+                        .also(::onMessageUpdate)
+                }
+                toSendRepository.toSendFile(ready)
             }
         }
     }
@@ -281,25 +315,6 @@ internal class ChatImpl @Inject constructor(
 
     override fun send(fileInfoList: Collection<UsedeskFileInfo>) {
         fileInfoList.forEach { send(it) }
-    }
-
-    private suspend fun sendFileAgain(fileMessage: UsedeskMessage.File) {
-        fileMessage as UsedeskMessageOwner.Client
-        val uri = fileMessage.file.content.toUri()
-        val deferredCachedUri = cachedMessagesRepository.getCachedFileAsync(uri)
-        val cachedUri = deferredCachedUri.await()
-        val newFile = fileMessage.file.copy(content = cachedUri.toString())
-
-        when (fileMessage) {
-            is UsedeskMessageClientAudio -> fileMessage.copy(file = newFile)
-            is UsedeskMessageClientVideo -> fileMessage.copy(file = newFile)
-            is UsedeskMessageClientImage -> fileMessage.copy(file = newFile)
-            is UsedeskMessageClientFile -> fileMessage.copy(file = newFile)
-        }.let { cachedNotSentMessage ->
-            cachedMessagesRepository.updateNotSentMessage(cachedNotSentMessage)
-            onMessageUpdate(cachedNotSentMessage)
-            toSendRepository.toSendFile(cachedNotSentMessage)
-        }
     }
 
     private suspend fun doSendFile(fileMessage: UsedeskMessage.File) {
@@ -338,20 +353,7 @@ internal class ChatImpl @Inject constructor(
                     true
                 }
                 is SendFileResponse.Error -> {
-                    when (fileMessage) {
-                        is UsedeskMessageClientFile -> fileMessage.copy(
-                            status = UsedeskMessageOwner.Client.Status.SEND_FAILED
-                        )
-                        is UsedeskMessageClientImage -> fileMessage.copy(
-                            status = UsedeskMessageOwner.Client.Status.SEND_FAILED
-                        )
-                        is UsedeskMessageClientVideo -> fileMessage.copy(
-                            status = UsedeskMessageOwner.Client.Status.SEND_FAILED
-                        )
-                        is UsedeskMessageClientAudio -> fileMessage.copy(
-                            status = UsedeskMessageOwner.Client.Status.SEND_FAILED
-                        )
-                    }.let(this@ChatImpl::onMessageUpdate)
+                    onMessageUpdate(fileMessage.withFileStatus(UsedeskMessageOwner.Client.Status.SEND_FAILED))
                     false
                 }
             }
@@ -598,72 +600,58 @@ internal class ChatImpl @Inject constructor(
 
     override fun sendAgain(messageId: String) {
         ioScope.launch {
-            val model = modelFlow.value
-            val message = model.messages.firstOrNull { it.id == messageId }
-            if (message is UsedeskMessageOwner.Client
-                && message.status == UsedeskMessageOwner.Client.Status.SEND_FAILED
-            ) {
+            val sending = outboxMutex.withLock {
+                val message = modelFlow.value.messages.firstOrNull { it.id == messageId }
+                if (message !is UsedeskMessageOwner.Client ||
+                    message.status != UsedeskMessageOwner.Client.Status.SEND_FAILED
+                ) return@launch
                 when (message) {
-                    is UsedeskMessageClientText -> message.copy(
-                        status = UsedeskMessageOwner.Client.Status.SENDING
-                    )
-                    is UsedeskMessageClientImage -> message.copy(
-                        status = UsedeskMessageOwner.Client.Status.SENDING
-                    )
-                    is UsedeskMessageClientVideo -> message.copy(
-                        status = UsedeskMessageOwner.Client.Status.SENDING
-                    )
-                    is UsedeskMessageClientAudio -> message.copy(
-                        status = UsedeskMessageOwner.Client.Status.SENDING
-                    )
-                    is UsedeskMessageClientFile -> message.copy(
-                        status = UsedeskMessageOwner.Client.Status.SENDING
-                    )
-                }.let { sendingMessage ->
-                    onMessageUpdate(sendingMessage)
-                    when (sendingMessage) {
-                        is UsedeskMessage.File -> sendFileAgain(sendingMessage)
-                        is UsedeskMessageClientText -> sendText(sendingMessage)
-                    }
-                }
+                    is UsedeskMessageClientText -> message.copy(status = UsedeskMessageOwner.Client.Status.SENDING)
+                    is UsedeskMessage.File -> message.withFileStatus(UsedeskMessageOwner.Client.Status.SENDING)
+                }.also(::onMessageUpdate)
+            }
+            when (sending) {
+                is UsedeskMessage.File -> sendPrepared(cachedMessagesRepository.retryFile(sending))
+                is UsedeskMessageClientText -> sendText(sending)
+                else -> Unit
             }
         }
     }
 
     override fun removeMessage(messageId: String) {
         ioScope.launch {
-            cachedMessagesRepository.getNotSentMessages()
-                .firstOrNull { it.localId == messageId }
-                ?.let {
-                    cachedMessagesRepository.removeNotSentMessage(it.localId)
-                    onMessageRemove(it as UsedeskMessage)
-                }
+            val pending = modelFlow.value.messages.filterIsInstance<UsedeskMessageOwner.Client>()
+                .firstOrNull { it.localId == messageId && it.status != UsedeskMessageOwner.Client.Status.SUCCESSFULLY_SENT }
+            val message = pending ?: cachedMessagesRepository.getNotSentMessages()
+                .firstOrNull { it.localId == messageId } ?: return@launch
+            cachedMessagesRepository.removeNotSentMessage(message.localId)
+            if (message is UsedeskMessage.File) cachedMessagesRepository.removeFileFromCache(message.file.content.toUri())
+            onMessageRemove(message as UsedeskMessage)
         }
     }
 
     override fun setMessageDraft(messageDraft: UsedeskMessageDraft) {
-        runBlocking {
-            cachedMessagesRepository.setMessageDraft(messageDraft, true)
-        }
+        val snapshot = messageDraft.copy(files = messageDraft.files.toList())
+        runBlocking { cachedMessagesRepository.setDraftFromCaller(snapshot) }
+            ?.invokeOnCompletion(::onDraftFailure)
     }
 
     override fun getMessageDraft() = runBlocking { cachedMessagesRepository.getMessageDraft() }
 
     override fun sendMessageDraft() {
-        val messageDraft = runBlocking {
-            cachedMessagesRepository.getMessageDraft()
+        val pending = cachedMessagesRepository.enqueueDraftSend {
+            outboxMutex.withLock {
+                cachedMessagesRepository.takeDraftForSending(::createSendingMessage).also { queued ->
+                    if (queued.isNotEmpty()) onMessagesNew(new = queued.map { it.message as UsedeskMessage })
+                }
+            }
         }
-        ioScope.launch {
-            cachedMessagesRepository.setMessageDraft(
-                UsedeskMessageDraft(),
-                false
-            )
-        }
+        pending.invokeOnCompletion(::onDraftFailure)
+        toSendRepository.addToSend(ToSend.Draft(pending))
+    }
 
-        send(messageDraft.text, null)
-        messageDraft.files.forEach { file ->
-            send(file, null)
-        }
+    private fun onDraftFailure(failure: Throwable?) {
+        if (failure is Exception && failure !is CancellationException) actionListeners.onException(failure)
     }
 
     private suspend fun getNextLocalId(localId: String?) =
@@ -739,14 +727,14 @@ internal class ChatImpl @Inject constructor(
     private suspend fun onChatInited(chatInited: ChatInited) {
         userInfoRepository.setClientToken(chatInited.token)
 
-        val model = modelFlow.value
-        val ids = model.messages.mapTo(hashSetOf(), UsedeskMessage::id)
-        val filteredMessages = chatInited.messages.filter { it.id !in ids }
-        val notSentMessages = cachedMessagesRepository.getNotSentMessages()
-            .mapNotNull { it as? UsedeskMessage }
-        val filteredNotSentMessages = notSentMessages.filter { it.id !in ids }
-        val needToResendMessages = model.messages.isNotEmpty()
-        onMessagesNew(new = filteredMessages + filteredNotSentMessages)
+        cachedMessagesRepository.awaitDraftChanges()
+        val (notSentMessages, needToResendMessages) = outboxMutex.withLock {
+            val model = modelFlow.value
+            val ids = model.messages.mapTo(hashSetOf(), UsedeskMessage::id)
+            val unsent = cachedMessagesRepository.getNotSentMessages().filterIsInstance<UsedeskMessage>()
+            onMessagesNew(new = (chatInited.messages + unsent).filter { it.id !in ids })
+            unsent to model.messages.isNotEmpty()
+        }
 
         chatInited.clientId?.let { clientId ->
             setModel { copy(clientId = clientId) }

@@ -21,7 +21,7 @@ data class UsedeskMessageAgentText @JvmOverloads constructor(
         val type: String = ""
     )
 
-    class FieldInfo(
+    data class FieldInfo(
         val id: String,
         val name: String,
         val required: Boolean

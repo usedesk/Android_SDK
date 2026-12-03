@@ -101,7 +101,12 @@ internal class ChatApiImpl @Inject constructor(
         }
 
         override fun onNew(messageResponse: SocketResponse.AddMessage) {
-            val messages = messageResponseConverter.convert(messageResponse.message)
+            val rawMessage = messageResponse.message ?: return
+            if (rawMessage.type == SocketResponse.AddMessage.TYPE_OPERATOR_TO_CLIENT) {
+                eventListener.onAgentMessage(rawMessage)
+                return
+            }
+            val messages = messageResponseConverter.convert(rawMessage)
             val updatedMessages = messages.filter {
                 it is UsedeskMessageOwner.Client && it.id != it.localId
             }
@@ -116,6 +121,10 @@ internal class ChatApiImpl @Inject constructor(
                 eventListener.onMessagesNewReceived(newMessages)
             }
             updatedMessages.forEach { eventListener.onMessageUpdated(it) }
+        }
+
+        override fun onMessageChanged(change: SocketResponse.ChangeMessage.Change) {
+            eventListener.onAgentMessageChanged(change)
         }
 
         override fun onSetEmailSuccess() {
@@ -356,13 +365,9 @@ internal class ChatApiImpl @Inject constructor(
                 commentId = it.commentId
             )
         }
-        return when (response?.items) {
+        return when (val comments = response?.items) {
             null -> LoadPreviousMessageResponse.Error(response?.code)
-            else -> {
-                val messages = response.items.flatMap(messageResponseConverter::convert)
-                eventListener.onMessagesOldReceived(messages)
-                LoadPreviousMessageResponse.Done(messages)
-            }
+            else -> LoadPreviousMessageResponse.Done(comments.asList())
         }
     }
 

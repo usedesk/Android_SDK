@@ -6,7 +6,7 @@ import ru.usedesk.chat_sdk.entity.UsedeskForm
 import ru.usedesk.chat_sdk.entity.UsedeskMessageAgentText
 
 internal interface FormRepository {
-    suspend fun saveForm(form: UsedeskForm)
+    suspend fun saveForm(form: UsedeskForm, isCurrent: () -> Boolean)
 
     fun validateForm(form: UsedeskForm): UsedeskForm
 

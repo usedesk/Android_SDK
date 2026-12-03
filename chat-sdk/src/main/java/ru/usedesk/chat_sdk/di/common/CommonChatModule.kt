@@ -8,8 +8,6 @@ import dagger.Module
 import dagger.Provides
 import ru.usedesk.chat_sdk.data.repository._extra.ChatDatabase
 import ru.usedesk.chat_sdk.data.repository._extra.ChatDatabase.Companion.DATABASE_NAME
-import ru.usedesk.chat_sdk.data.repository.api.ChatApi
-import ru.usedesk.chat_sdk.data.repository.api.ChatApiImpl
 import ru.usedesk.chat_sdk.data.repository.api.loader.InitChatResponseConverter
 import ru.usedesk.chat_sdk.data.repository.api.loader.InitChatResponseConverterImpl
 import ru.usedesk.chat_sdk.data.repository.api.loader.MessageResponseConverter
@@ -35,9 +33,6 @@ internal class CommonChatModuleProvides {
 
 @Module
 internal interface CommonChatModuleBinds {
-    @[Binds CommonChatScope]
-    fun apiRepository(repository: ChatApiImpl): ChatApi
-
     @[Binds CommonChatScope]
     fun userInfoRepository(repository: UserInfoRepositoryImpl): UserInfoRepository
 

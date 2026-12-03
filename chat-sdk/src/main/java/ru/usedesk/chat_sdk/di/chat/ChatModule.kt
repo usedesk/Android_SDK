@@ -5,6 +5,8 @@ import android.content.Context
 import com.google.gson.Gson
 import dagger.Binds
 import dagger.Module
+import ru.usedesk.chat_sdk.data.repository.api.ChatApi
+import ru.usedesk.chat_sdk.data.repository.api.ChatApiImpl
 import dagger.Provides
 import ru.usedesk.chat_sdk.data.repository.api.loader.MessageResponseConverter
 import ru.usedesk.chat_sdk.data.repository.api.loader.file.FileLoader
@@ -52,6 +54,9 @@ internal class ChatModuleProvides {
 
 @Module
 internal interface ChatModuleBinds {
+    @[Binds ChatScope]
+    fun apiRepository(repository: ChatApiImpl): ChatApi
+
     @[Binds ChatScope]
     fun thumbnailRepository(repository: ThumbnailRepositoryImpl): ThumbnailRepository
 

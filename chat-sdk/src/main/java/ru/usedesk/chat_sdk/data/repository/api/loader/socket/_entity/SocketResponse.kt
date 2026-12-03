@@ -1,6 +1,7 @@
 
 package ru.usedesk.chat_sdk.data.repository.api.loader.socket._entity
 
+import com.google.gson.JsonElement
 import com.google.gson.annotations.SerializedName
 
 internal sealed interface SocketResponse {
@@ -73,7 +74,7 @@ internal sealed interface SocketResponse {
             const val TYPE_BOT_TO_CLIENT = "bot_to_client"
         }
 
-        class Message(
+        data class Message(
             @SerializedName("payload") val payload: Payload?,
             @SerializedName("id") val id: String?,
             @SerializedName("type") val type: String?,
@@ -81,8 +82,9 @@ internal sealed interface SocketResponse {
             @SerializedName("createdAt")
             val createdAt: String?,
             @SerializedName("name") val name: String?,
-            @SerializedName("chat") val chat: Any?,
-            @SerializedName("file") val file: File?
+            @SerializedName("chat") val chat: JsonElement?,
+            @SerializedName("file") val file: File?,
+            @SerializedName("changes_status_updated_at") val updatedAt: String? = null
         ) {
 
             class File(
@@ -123,6 +125,16 @@ internal sealed interface SocketResponse {
                 }
             }
         }
+    }
+
+    class ChangeMessage(@SerializedName("message") val message: Change?) : SocketResponse {
+        class Change(
+            @SerializedName("id") val id: String?,
+            @SerializedName("chat") val chat: String?,
+            @SerializedName("status") val status: String?,
+            @SerializedName("changes_status_updated_at") val updatedAt: String?,
+            @SerializedName("text") val text: String?
+        )
     }
 
     class FeedbackResponse(@SerializedName("answer") val answer: Answer?) : SocketResponse {

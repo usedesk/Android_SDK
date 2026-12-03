@@ -20,47 +20,56 @@ interface UsedeskActionListener {
         oldModel: UsedeskChat.Model?,
         newModel: UsedeskChat.Model
     ) {
-        val oldMessages = oldModel?.messages
-        when {
-            oldMessages == newModel.messages || oldModel?.inited != true -> {
-                onModel(
-                    model = newModel,
-                    newMessages = listOf(),
-                    updatedMessages = listOf(),
-                    removedMessages = listOf()
-                )
-            }
-            else -> {
-                val newMessages = mutableListOf<UsedeskMessage>()
-                val updatedMessages = mutableListOf<UsedeskMessage>()
-                val oldMessagesMap = oldMessages?.associateBy { it.id } ?: mapOf()
-                val newMessageIds = hashSetOf<String>()
-                val newClientLocalIds = hashSetOf<String>()
-                newModel.messages.forEach { message ->
-                    newMessageIds.add(message.id)
-                    (message as? UsedeskMessageOwner.Client)?.localId?.let(newClientLocalIds::add)
-                    when (oldMessagesMap[message.id]) {
-                        null -> newMessages.add(message)
-                        message -> Unit
-                        else -> updatedMessages.add(message)
-                    }
+        if (oldModel?.inited != true || oldModel.messages == newModel.messages) {
+            onModel(newModel, emptyList(), emptyList(), emptyList())
+            return
+        }
+
+        val oldMessages = oldModel.messages
+        val oldIndices = mutableMapOf<MessagePartKey, ArrayDeque<Int>>()
+        val oldIds = hashSetOf<String>()
+        oldMessages.forEachIndexed { index, message ->
+            oldIndices.getOrPut(message.partKey()) { ArrayDeque(1) }.addLast(index)
+            oldIds.add(message.id)
+        }
+
+        val matched = BooleanArray(oldMessages.size)
+        val newMessages = mutableListOf<UsedeskMessage>()
+        val updatedMessages = mutableListOf<UsedeskMessage>()
+        val newClientLocalIds = hashSetOf<String>()
+        for (message in newModel.messages) {
+            (message as? UsedeskMessageOwner.Client)?.localId?.let(newClientLocalIds::add)
+            val index = oldIndices[message.partKey()]?.removeFirstOrNull()
+            if (index != null) {
+                matched[index] = true
+                if (oldMessages[index] != message) {
+                    updatedMessages.add(message)
                 }
-                val removedMessages = oldMessages
-                    ?.filter { oldMessage ->
-                        oldMessage.id !in newMessageIds &&
-                                (oldMessage as? UsedeskMessageOwner.Client)?.localId !in newClientLocalIds
-                    }
-                    ?: listOf()
-                onModel(
-                    newModel,
-                    newMessages,
-                    updatedMessages,
-                    removedMessages
-                )
+            } else if (message.id in oldIds) {
+                updatedMessages.add(message)
+            } else {
+                newMessages.add(message)
             }
         }
+
+        val removedMessages = oldMessages.filterIndexed { index, message ->
+            !matched[index] && (message as? UsedeskMessageOwner.Client)?.localId !in newClientLocalIds
+        }
+        onModel(newModel, newMessages, updatedMessages, removedMessages)
     }
 }
+
+private data class MessagePartKey(
+    val id: String,
+    val type: Class<out UsedeskMessage>,
+    val imageUrl: String?
+)
+
+private fun UsedeskMessage.partKey() = MessagePartKey(
+    id,
+    javaClass,
+    (this as? UsedeskMessageAgentImage)?.file?.content
+)
 
 @Deprecated(
     message = "Use ru.usedesk.chat_sdk.entity.UsedeskActionListener",

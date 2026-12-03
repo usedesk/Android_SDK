@@ -13,8 +13,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.getAndUpdate
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
@@ -30,8 +28,12 @@ import ru.usedesk.chat_sdk.data.repository.api.ChatApi.LoadPreviousMessageRespon
 import ru.usedesk.chat_sdk.data.repository.api.ChatApi.SendFileResponse
 import ru.usedesk.chat_sdk.data.repository.api.ChatApi.SendOfflineFormResponse
 import ru.usedesk.chat_sdk.data.repository.api.ChatApi.SocketSendResponse
+import ru.usedesk.chat_sdk.data.repository.api.loader.socket._entity.SocketResponse.AddMessage
+import ru.usedesk.chat_sdk.data.repository.api.loader.socket._entity.SocketResponse.ChangeMessage.Change
 import ru.usedesk.chat_sdk.data.repository.configuration.UserInfoRepository
 import ru.usedesk.chat_sdk.data.repository.form.FormRepository
+import ru.usedesk.chat_sdk.data.repository.form.definition
+import ru.usedesk.chat_sdk.data.repository.form.toFieldText
 import ru.usedesk.chat_sdk.data.repository.form.FormRepository.LoadFormResponse
 import ru.usedesk.chat_sdk.data.repository.form.FormRepository.SendFormResponse
 import ru.usedesk.chat_sdk.data.repository.messages.CachedMessagesRepository
@@ -62,6 +64,7 @@ import java.util.concurrent.CopyOnWriteArraySet
 
 internal class ChatImpl @Inject constructor(
     private val apiRepository: ChatApi,
+    private val history: AgentMessageHistory,
     private val cachedMessagesRepository: CachedMessagesRepository,
     private val formRepository: FormRepository,
     private val thumbnailRepository: ThumbnailRepository,
@@ -73,6 +76,7 @@ internal class ChatImpl @Inject constructor(
     private val userInfoRepository: UserInfoRepository,
 ) : UsedeskChat, Release {
 
+    private val changedFormIds = mutableSetOf<String>()
     private val modelFlow = MutableStateFlow(
         Model(clientToken = userInfoRepository.getConfiguration().clientToken.orEmpty())
     )
@@ -91,6 +95,7 @@ internal class ChatImpl @Inject constructor(
     private var initedNotSentMessages = listOf<UsedeskMessage>()
 
     private var previousMessagesLoadingJob: Job? = null
+    private var refreshOlderJob: Job? = null
 
     private val fileUploadProgressListeners =
         ConcurrentHashMap<String, CopyOnWriteArraySet<IFileUploadProgressListener>>()
@@ -98,9 +103,7 @@ internal class ChatImpl @Inject constructor(
     init {
         ioScope.launch {
             userInfoRepository.clientTokenFlowNotNull.collect { clientToken ->
-                modelFlow.update {
-                    it.copy(clientToken = clientToken)
-                }
+                setModel { copy(clientToken = clientToken) }
             }
         }
 
@@ -161,21 +164,41 @@ internal class ChatImpl @Inject constructor(
     }
 
     private fun connect() {
-        val old = modelFlow.getAndUpdate { model ->
-            when (model.connectionState) {
-                UsedeskConnectionState.DISCONNECTED -> model.copy(
-                    connectionState = UsedeskConnectionState.RECONNECTING
-                )
-                else -> model
-            }
+        synchronized(history) {
+            if (modelFlow.value.connectionState != UsedeskConnectionState.DISCONNECTED) return
+            setModel { copy(connectionState = UsedeskConnectionState.RECONNECTING) }
         }
-        if (old.connectionState == UsedeskConnectionState.DISCONNECTED) {
-            reconnectJob?.cancel()
-            launchConnect()
-        }
+        reconnectJob?.cancel()
+        launchConnect()
     }
 
-    private fun setModel(onUpdate: Model.() -> Model) = modelFlow.update { it.onUpdate() }
+    private fun setModel(onUpdate: Model.() -> Model) = synchronized(history) {
+        modelFlow.value = modelFlow.value.onUpdate()
+    }
+
+    private fun updateHistory(transform: (List<UsedeskMessage>) -> List<UsedeskMessage>) = synchronized(history) {
+        val old = modelFlow.value
+        val rows = transform(old.messages)
+        if (rows === old.messages) return@synchronized
+        val oldVideos = old.messages.filterIsInstance<UsedeskMessage.File>().toHashSet()
+        rows.filterIsInstance<UsedeskMessage.File>().filter { it.file.isVideo() && it !in oldVideos }
+            .forEach(thumbnailRepository::loadThumbnail)
+
+        val previous = old.messages.formDefinitions()
+        val forms = if (previous.isEmpty() && old.formMap.isEmpty()) old.formMap else {
+            val current = rows.formDefinitions()
+            for ((id, definition) in previous) {
+                if (definition != current[id]) changedFormIds.add(id)
+            }
+            old.formMap.filterKeys { previous[it] == current[it] }
+        }
+        setModel { copy(messages = rows, formMap = forms) }
+    }
+
+    private fun List<UsedeskMessage>.formDefinitions() = asSequence()
+        .filterIsInstance<UsedeskMessageAgentText>()
+        .filter { it.fieldsInfo.isNotEmpty() }
+        .associate { it.id to it.fieldsInfo }
 
     private fun onMessageUpdate(message: UsedeskMessage) {
         if (message is UsedeskMessage.File && message.file.isVideo()) {
@@ -186,9 +209,7 @@ internal class ChatImpl @Inject constructor(
                 when {
                     it is UsedeskMessageOwner.Client &&
                             message is UsedeskMessageOwner.Client &&
-                            it.localId == message.localId || it is UsedeskMessageOwner.Agent &&
-                            message is UsedeskMessageOwner.Agent &&
-                            it.id == message.id -> message
+                            it.localId == message.localId -> message
                     else -> it
                 }
             })
@@ -200,17 +221,16 @@ internal class ChatImpl @Inject constructor(
     }
 
     private fun onMessagesNew(
-        old: List<UsedeskMessage> = listOf(),
-        new: List<UsedeskMessage> = listOf()
+        new: List<UsedeskMessage>
     ) {
-        (old + new).forEach {
+        new.forEach {
             if (it is UsedeskMessage.File && it.file.isVideo()) {
                 thumbnailRepository.loadThumbnail(it)
             }
         }
         setModel {
             copy(
-                messages = old + messages + new,
+                messages = messages + new,
                 inited = true
             )
         }
@@ -457,7 +477,9 @@ internal class ChatImpl @Inject constructor(
                 message.fieldsInfo
             )
             setModel {
-                val form = formMap[message.id] ?: UsedeskForm(message.id)
+                val current = messages.filterIsInstance<UsedeskMessageAgentText>().firstOrNull { it.id == message.id }
+                if (current == null || current.fieldsInfo != message.fieldsInfo) return@setModel this
+                val form = formMap[message.id] ?: return@setModel this
                 copy(
                     formMap = formMap.toMutableMap().apply {
                         this[message.id] = when (response) {
@@ -470,21 +492,40 @@ internal class ChatImpl @Inject constructor(
         }
     }
 
+    private fun Model.acceptsForm(form: UsedeskForm): Boolean {
+        if (form.id !in changedFormIds) return true
+        val fields = messages.filterIsInstance<UsedeskMessageAgentText>()
+            .firstOrNull { it.id == form.id }?.fieldsInfo.orEmpty()
+        if (fields.isEmpty()) return false
+        val loaded = formMap[form.id]?.takeIf { it.fields.isNotEmpty() }
+        if (loaded != null) return form.definition() == loaded.definition()
+        if (fields.any { it.id.all(Char::isDigit) }) return false
+        val expected = UsedeskForm(form.id, fields.map { it.toFieldText() })
+        return form.definition() == expected.definition()
+    }
+
     override fun saveForm(form: UsedeskForm) {
         setModel {
+            if (!acceptsForm(form)) return@setModel this
             copy(
                 formMap = formMap.toMutableMap().apply {
                     this[form.id] = form
                 }
             )
         }
-        ioScope.launch {
-            formRepository.saveForm(form)
+        ioScope.launch { persistForm(form) }
+    }
+
+    private suspend fun persistForm(form: UsedeskForm) {
+        formRepository.saveForm(form) {
+            val current = modelFlow.value.formMap[form.id]
+            current?.fields == form.fields && (current.state == UsedeskForm.State.SENT) == (form.state == UsedeskForm.State.SENT)
         }
     }
 
     override fun send(form: UsedeskForm) {
         setModel {
+            if (!acceptsForm(form)) return@setModel this
             when (formMap[form.id]?.state) {
                 UsedeskForm.State.NOT_LOADED,
                 UsedeskForm.State.LOADING_FAILED,
@@ -533,12 +574,14 @@ internal class ChatImpl @Inject constructor(
                 is SendFormResponse.Error -> form.copy(state = UsedeskForm.State.SENDING_FAILED)
             }
             setModel {
+                if (formMap[form.id] != form.copy(state = UsedeskForm.State.SENDING)) return@setModel this
                 copy(
                     formMap = formMap.toMutableMap().apply {
                         this[form.id] = newForm
                     }
                 )
             }
+            if (response is SendFormResponse.Done) persistForm(newForm)
         }
     }
 
@@ -551,11 +594,13 @@ internal class ChatImpl @Inject constructor(
 
         ioScope.launch {
             when (apiRepository.sendRating(agentMessage.id, option.data)) {
-                is SocketSendResponse.Done -> onMessageUpdate(
-                    agentMessage.copy(
-                        rating = rating.copy(selectedId = ratingId)
-                    )
-                )
+                is SocketSendResponse.Done -> setModel {
+                    copy(messages = messages.map { current ->
+                        if (current is UsedeskMessageAgentText && current.id == agentMessage.id &&
+                            current.rating?.options == rating.options
+                        ) current.copy(rating = current.rating.copy(selectedId = ratingId)) else current
+                    })
+                }
                 is SocketSendResponse.Error -> {
                     delay(REPEAT_DELAY)
                     sendRating(agentMessage, ratingId)
@@ -578,7 +623,7 @@ internal class ChatImpl @Inject constructor(
                         listOf(clientName, clientEmail, topic) + fields + offlineForm.message
                     val offlineFormMessage = strings.joinToString(separator = "\n")
                     initClientMessageRepository.offlineFormMessage = offlineFormMessage
-                    chatInited?.let { onChatInited(it) }
+                    chatInited?.let { onChatInited(it, refreshHistory(it)) }
                     SendOfflineFormResult.Done
                 }
                 else -> {
@@ -678,44 +723,39 @@ internal class ChatImpl @Inject constructor(
                     oldestMessageId
                 )
                 when (response) {
-                    is LoadPreviousMessageResponse.Done -> {
+                    is LoadPreviousMessageResponse.Done -> synchronized(history) {
+                        ensureActive()
+                        updateHistory { history.prepend(it, response.comments) }
                         setModel {
                             copy(
                                 previousPageIsLoading = false,
-                                previousPageIsAvailable = response.messages.isNotEmpty()
+                                previousPageIsAvailable = history.oldestCommentId != oldestMessageId &&
+                                    response.comments.isNotEmpty()
                             )
                         }
-                        break
                     }
-                    is LoadPreviousMessageResponse.Error -> delay(REPEAT_DELAY)
+                    is LoadPreviousMessageResponse.Error -> {
+                        delay(REPEAT_DELAY)
+                        continue
+                    }
                 }
+                break
             }
         }
     }
 
     override fun loadPreviousMessagesPage() {
-        val old = modelFlow.getAndUpdate { model ->
-            when {
-                model.messages.firstOrNull() == null -> model
-                !model.previousPageIsLoading && model.previousPageIsAvailable ->
-                    model.copy(previousPageIsLoading = true)
-                else -> model
+        synchronized(history) {
+            val model = modelFlow.value
+            val oldest = history.oldestCommentId ?: model.messages.firstOrNull()?.let { row ->
+                if (row is UsedeskMessage.File) row.file.content.toUri().getQueryParameter(COMMENT_ID_QUERY) ?: row.id
+                else row.id
+            } ?: return
+            if (model.previousPageIsAvailable && !model.previousPageIsLoading) {
+                setModel { copy(previousPageIsLoading = true) }
+                launchPreviousMessagesLoading(oldest)
             }
         }
-        val oldestMessageId = old.messages.firstOrNull()?.commentId()
-        if (oldestMessageId != null &&
-            !old.previousPageIsLoading &&
-            old.previousPageIsAvailable
-        ) {
-            launchPreviousMessagesLoading(oldestMessageId)
-        }
-    }
-
-    private fun UsedeskMessage.commentId(): String = when (this) {
-        is UsedeskMessage.File -> file.content.toUri()
-            .getQueryParameter(COMMENT_ID_QUERY)
-            ?: id
-        else -> id
     }
 
     override fun release() {
@@ -724,16 +764,70 @@ internal class ChatImpl @Inject constructor(
         apiRepository.disconnect()
     }
 
-    private suspend fun onChatInited(chatInited: ChatInited) {
+    private fun refreshOlderComments(firstId: String, targets: Map<String, AddMessage.Message>, token: String) {
+        refreshOlderJob = ioScope.launch {
+            val configuration = userInfoRepository.getConfiguration().copy(clientToken = token)
+            val oldest = targets.values.mapNotNull { it.createdAt?.removeSuffix("Z") }.minOrNull()
+            val received = mutableMapOf<String, AddMessage.Message>()
+            val visited = mutableSetOf<String>()
+            var cursor = firstId
+            while (visited.add(cursor)) {
+                val response = apiRepository.loadPreviousMessages(configuration, cursor)
+                ensureActive()
+                if (response !is LoadPreviousMessageResponse.Done) {
+                    delay(REPEAT_DELAY)
+                    visited.remove(cursor)
+                    continue
+                }
+                val page = response.comments.filterNotNull().filter { it.id != null }
+                for (raw in page) {
+                    val id = raw.id ?: continue
+                    val date = raw.createdAt?.removeSuffix("Z")
+                    if (id in targets || (date != null && oldest != null && date >= oldest)) received[id] = raw
+                }
+                val first = page.firstOrNull()
+                val date = first?.createdAt?.removeSuffix("Z")
+                if (response.comments.isEmpty() || received.keys.containsAll(targets.keys) ||
+                    (oldest != null && date != null && date < oldest)) {
+                    synchronized(history) {
+                        ensureActive()
+                        updateHistory { history.reconcileOlder(it, targets, received) }
+                    }
+                    break
+                }
+                cursor = first?.id ?: break
+            }
+        }
+    }
+
+    private fun refreshHistory(chatInited: ChatInited): Boolean = synchronized(history) {
+        refreshOlderJob?.cancel()
+        val hadMessages = modelFlow.value.messages.isNotEmpty()
+        chatInited.messages?.let { comments ->
+            val limit = userInfoRepository.getConfiguration().messagesPageSize
+            updateHistory { history.refresh(it, comments, limit) }
+            val first = comments.firstOrNull()?.id
+            if (hadMessages && first != null && (limit <= 0 || comments.size >= limit)) {
+                val targets = history.olderOperators(comments)
+                if (targets.isNotEmpty()) refreshOlderComments(first, targets, chatInited.token)
+            }
+        }
+        hadMessages
+    }
+
+    private suspend fun onChatInited(chatInited: ChatInited, needToResendMessages: Boolean) {
         userInfoRepository.setClientToken(chatInited.token)
 
         cachedMessagesRepository.awaitDraftChanges()
-        val (notSentMessages, needToResendMessages) = outboxMutex.withLock {
-            val model = modelFlow.value
-            val ids = model.messages.mapTo(hashSetOf(), UsedeskMessage::id)
+        val notSentMessages = outboxMutex.withLock {
             val unsent = cachedMessagesRepository.getNotSentMessages().filterIsInstance<UsedeskMessage>()
-            onMessagesNew(new = (chatInited.messages + unsent).filter { it.id !in ids })
-            unsent to model.messages.isNotEmpty()
+            setModel {
+                val existing = messages.filterIsInstance<UsedeskMessageOwner.Client>().mapTo(hashSetOf()) { it.localId }
+                copy(inited = true, messages = messages + unsent.filter {
+                    it is UsedeskMessageOwner.Client && it.localId !in existing
+                })
+            }
+            unsent
         }
 
         chatInited.clientId?.let { clientId ->
@@ -765,19 +859,23 @@ internal class ChatImpl @Inject constructor(
 
     inner class EventListener : ChatApi.EventListener {
         override fun onConnected() {
+            synchronized(history) { history.connected() }
             setModel { copy(connectionState = UsedeskConnectionState.CONNECTED) }
         }
 
         override fun onDisconnected() {
             reconnectJob?.cancel()
-            previousMessagesLoadingJob?.cancel()
-            previousMessagesLoadingJob = null
+            synchronized(history) {
+                refreshOlderJob?.cancel()
+                previousMessagesLoadingJob?.cancel()
+                previousMessagesLoadingJob = null
+            }
             reconnectJob = ioScope.launch {
                 delay(REPEAT_DELAY)
                 connect()
             }
             setModel {
-                copy(connectionState = UsedeskConnectionState.DISCONNECTED)
+                copy(connectionState = UsedeskConnectionState.DISCONNECTED, previousPageIsLoading = false)
             }
         }
 
@@ -800,13 +898,18 @@ internal class ChatImpl @Inject constructor(
 
         override fun onChatInited(chatInited: ChatInited) {
             this@ChatImpl.chatInited = chatInited
+            val hadMessages = refreshHistory(chatInited)
             ioScope.launch {
-                this@ChatImpl.onChatInited(chatInited)
+                this@ChatImpl.onChatInited(chatInited, hadMessages)
             }
         }
 
-        override fun onMessagesOldReceived(messages: List<UsedeskMessage>) {
-            this@ChatImpl.onMessagesNew(old = messages)
+        override fun onAgentMessage(message: AddMessage.Message) {
+            updateHistory { history.add(it, message) }
+        }
+
+        override fun onAgentMessageChanged(change: Change) {
+            updateHistory { history.change(it, change) }
         }
 
         override fun onMessagesNewReceived(messages: List<UsedeskMessage>) {

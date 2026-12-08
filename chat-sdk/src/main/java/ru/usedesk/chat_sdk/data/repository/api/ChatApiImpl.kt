@@ -107,20 +107,10 @@ internal class ChatApiImpl @Inject constructor(
                 return
             }
             val messages = messageResponseConverter.convert(rawMessage)
-            val updatedMessages = messages.filter {
-                it is UsedeskMessageOwner.Client && it.id != it.localId
-            }
-            messages.asSequence()
-                .filterIsInstance<UsedeskMessageOwner.Client>()
-                .mapNotNull { requestDeferredMap[it.localId] }
-                .firstOrNull()
-                ?.complete(SocketSendResponse.Done)
-
-            val newMessages = messages.filter { it !in updatedMessages }
-            if (newMessages.isNotEmpty()) {
-                eventListener.onMessagesNewReceived(newMessages)
-            }
-            updatedMessages.forEach { eventListener.onMessageUpdated(it) }
+            if (messages.isEmpty()) return
+            val localId = rawMessage.payload?.messageId?.takeIf { messages.first() is UsedeskMessageOwner.Client }
+            if (localId != null) requestDeferredMap[localId]?.complete(SocketSendResponse.Done)
+            eventListener.onMessagesNewReceived(messages, localId)
         }
 
         override fun onMessageChanged(change: SocketResponse.ChangeMessage.Change) {

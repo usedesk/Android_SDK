@@ -113,8 +113,7 @@ internal interface ChatApi {
         fun onChatInited(chatInited: ChatInited)
         fun onAgentMessage(message: SocketResponse.AddMessage.Message)
         fun onAgentMessageChanged(change: SocketResponse.ChangeMessage.Change)
-        fun onMessagesNewReceived(messages: List<UsedeskMessage>)
-        fun onMessageUpdated(message: UsedeskMessage)
+        fun onMessagesNewReceived(messages: List<UsedeskMessage>, localId: String?)
         fun onOfflineForm(offlineFormSettings: UsedeskOfflineFormSettings, chatInited: ChatInited)
         fun onSetEmailSuccess()
     }

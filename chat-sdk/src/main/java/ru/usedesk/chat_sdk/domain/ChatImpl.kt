@@ -87,6 +87,8 @@ internal class ChatImpl @Inject constructor(
     private var reconnectJob: Job? = null
     private val firstMessageMutex = Mutex()
     private val outboxMutex = Mutex()
+    // Draft rows are visible immediately, even while earlier direct sends are still in the queue.
+    private val draftIdsAwaitingDispatch = mutableSetOf<String>()
     private var firstMessageGate: CompletableDeferred<Unit>? = CompletableDeferred(Unit)
 
     private var chatInited: ChatInited? = null
@@ -207,21 +209,20 @@ internal class ChatImpl @Inject constructor(
         setModel {
             copy(messages = messages.map {
                 when {
-                    it is UsedeskMessageOwner.Client &&
-                            message is UsedeskMessageOwner.Client &&
-                            it.localId == message.localId -> message
+                    message is UsedeskMessageOwner.Client && it.isPending(message.localId) -> message
                     else -> it
                 }
             })
         }
     }
 
-    private fun onMessageRemove(message: UsedeskMessage) {
-        setModel { copy(messages = messages.filter { it.id != message.id }) }
-    }
+    private fun UsedeskMessage.isPending(localId: String) = this is UsedeskMessageOwner.Client &&
+            this.localId == localId && status != UsedeskMessageOwner.Client.Status.SUCCESSFULLY_SENT
 
     private fun onMessagesNew(
-        new: List<UsedeskMessage>
+        new: List<UsedeskMessage>,
+        localId: String? = null,
+        beforeQueuedDrafts: Boolean = false
     ) {
         new.forEach {
             if (it is UsedeskMessage.File && it.file.isVideo()) {
@@ -229,10 +230,26 @@ internal class ChatImpl @Inject constructor(
             }
         }
         setModel {
-            copy(
-                messages = messages + new,
-                inited = true
-            )
+            if (localId == null) {
+                val index = if (beforeQueuedDrafts && draftIdsAwaitingDispatch.isNotEmpty()) messages.indexOfFirst {
+                    it is UsedeskMessageOwner.Client && it.localId in draftIdsAwaitingDispatch
+                } else -1
+                val rows = if (index < 0) messages + new else messages.toMutableList().apply { addAll(index, new) }
+                return@setModel copy(messages = rows, inited = true)
+            }
+            val pending = messages.indexOfFirst { it.isPending(localId) }
+            val remaining = new.toMutableList()
+            val reconciled = messages.map { existing ->
+                if (existing is UsedeskMessageOwner.Client &&
+                    existing.status == UsedeskMessageOwner.Client.Status.SUCCESSFULLY_SENT
+                ) {
+                    val part = remaining.indexOfFirst { it.id == existing.id && it.javaClass == existing.javaClass }
+                    if (part >= 0) remaining.removeAt(part) else existing
+                } else existing
+            }
+            val rows = if (pending < 0) reconciled + remaining else
+                reconciled.take(pending) + remaining + reconciled.drop(pending + 1)
+            copy(messages = rows, inited = true)
         }
     }
 
@@ -263,12 +280,13 @@ internal class ChatImpl @Inject constructor(
                     currentCoroutineContext().ensureActive()
                     return
                 }
+                synchronized(history) { queued.forEach { draftIdsAwaitingDispatch.remove(it.message.localId) } }
                 queued.forEach { sendPrepared(it) }
             }
             is ToSend.File -> {
                 val queued = outboxMutex.withLock {
                     cachedMessagesRepository.queueFile(file, getNextLocalId(localId)).also {
-                        onMessagesNew(new = listOf(it.message as UsedeskMessage))
+                        onMessagesNew(new = listOf(it.message as UsedeskMessage), beforeQueuedDrafts = true)
                     }
                 }
                 sendPrepared(queued)
@@ -277,7 +295,7 @@ internal class ChatImpl @Inject constructor(
                 val message = this.text.trim()
                 if (message.isNotEmpty()) {
                     val sendingMessage = createSendingMessage(message, getNextLocalId(localId))
-                    onMessagesNew(new = listOf(sendingMessage))
+                    onMessagesNew(new = listOf(sendingMessage), beforeQueuedDrafts = true)
                     sendText(sendingMessage)
                 }
             }
@@ -339,7 +357,7 @@ internal class ChatImpl @Inject constructor(
 
     private suspend fun doSendFile(fileMessage: UsedeskMessage.File) {
         fileMessage as UsedeskMessageOwner.Client
-        withFirstMessageLock {
+        withFirstMessageLock(fileMessage.localId) {
             val progressFlow = MutableStateFlow(0L to 0L)
             val progressJob = ioScope.launch {
                 progressFlow.collect { progress ->
@@ -380,7 +398,7 @@ internal class ChatImpl @Inject constructor(
         }
     }
 
-    private suspend fun withFirstMessageLock(task: suspend () -> Boolean) {
+    private suspend fun withFirstMessageLock(localId: String, task: suspend () -> Boolean) {
         var ownGate: CompletableDeferred<Unit>? = null
         while (true) {
             val gate = firstMessageMutex.withLock {
@@ -398,6 +416,7 @@ internal class ChatImpl @Inject constructor(
             gate.await()
         }
         try {
+            if (modelFlow.value.messages.none { it.isPending(localId) }) return
             val success = task()
             ownGate?.let { gate ->
                 if (success) {
@@ -420,7 +439,7 @@ internal class ChatImpl @Inject constructor(
     }
 
     private suspend fun doSendText(textMessage: UsedeskMessageClientText) {
-        withFirstMessageLock {
+        withFirstMessageLock(textMessage.localId) {
             when (apiRepository.sendText(textMessage)) {
                 is SocketSendResponse.Done -> {
                     cachedMessagesRepository.removeNotSentMessage(textMessage.localId)
@@ -646,10 +665,9 @@ internal class ChatImpl @Inject constructor(
     override fun sendAgain(messageId: String) {
         ioScope.launch {
             val sending = outboxMutex.withLock {
-                val message = modelFlow.value.messages.firstOrNull { it.id == messageId }
-                if (message !is UsedeskMessageOwner.Client ||
-                    message.status != UsedeskMessageOwner.Client.Status.SEND_FAILED
-                ) return@launch
+                val message = modelFlow.value.messages.asSequence().filterIsInstance<UsedeskMessageOwner.Client>()
+                    .firstOrNull { it.localId == messageId && it.status == UsedeskMessageOwner.Client.Status.SEND_FAILED }
+                    ?: return@launch
                 when (message) {
                     is UsedeskMessageClientText -> message.copy(status = UsedeskMessageOwner.Client.Status.SENDING)
                     is UsedeskMessage.File -> message.withFileStatus(UsedeskMessageOwner.Client.Status.SENDING)
@@ -671,7 +689,7 @@ internal class ChatImpl @Inject constructor(
                 .firstOrNull { it.localId == messageId } ?: return@launch
             cachedMessagesRepository.removeNotSentMessage(message.localId)
             if (message is UsedeskMessage.File) cachedMessagesRepository.removeFileFromCache(message.file.content.toUri())
-            onMessageRemove(message as UsedeskMessage)
+            setModel { copy(messages = messages.filterNot { row -> row.isPending(messageId) }) }
         }
     }
 
@@ -687,7 +705,10 @@ internal class ChatImpl @Inject constructor(
         val pending = cachedMessagesRepository.enqueueDraftSend {
             outboxMutex.withLock {
                 cachedMessagesRepository.takeDraftForSending(::createSendingMessage).also { queued ->
-                    if (queued.isNotEmpty()) onMessagesNew(new = queued.map { it.message as UsedeskMessage })
+                    if (queued.isNotEmpty()) synchronized(history) {
+                        queued.forEach { draftIdsAwaitingDispatch.add(it.message.localId) }
+                        onMessagesNew(new = queued.map { it.message as UsedeskMessage })
+                    }
                 }
             }
         }
@@ -912,12 +933,8 @@ internal class ChatImpl @Inject constructor(
             updateHistory { history.change(it, change) }
         }
 
-        override fun onMessagesNewReceived(messages: List<UsedeskMessage>) {
-            this@ChatImpl.onMessagesNew(new = messages)
-        }
-
-        override fun onMessageUpdated(message: UsedeskMessage) {
-            this@ChatImpl.onMessageUpdate(message)
+        override fun onMessagesNewReceived(messages: List<UsedeskMessage>, localId: String?) {
+            this@ChatImpl.onMessagesNew(messages, localId)
         }
 
         override fun onOfflineForm(

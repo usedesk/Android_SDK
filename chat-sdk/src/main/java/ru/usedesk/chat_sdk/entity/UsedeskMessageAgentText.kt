@@ -15,6 +15,9 @@ data class UsedeskMessageAgentText @JvmOverloads constructor(
     val rating: UsedeskRating? = null
 ) : UsedeskMessage.Text, UsedeskMessageOwner.Agent {
 
+    @Transient
+    internal var operatorCommentId: String? = null
+
     data class Button(
         val name: String = "",
         val url: String = "",

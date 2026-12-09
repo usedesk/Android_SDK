@@ -44,6 +44,7 @@ import ru.usedesk.chat_sdk.domain.UsedeskChat.IFileUploadProgressListener
 import ru.usedesk.chat_sdk.domain.UsedeskChat.Model
 import ru.usedesk.chat_sdk.domain.UsedeskChat.SendOfflineFormResult
 import ru.usedesk.chat_sdk.entity.ChatInited
+import ru.usedesk.chat_sdk.entity.operatorCommentId
 import ru.usedesk.chat_sdk.entity.UsedeskActionListener
 import ru.usedesk.chat_sdk.entity.UsedeskConnectionState
 import ru.usedesk.chat_sdk.entity.UsedeskFileInfo
@@ -182,6 +183,10 @@ internal class ChatImpl @Inject constructor(
         val old = modelFlow.value
         val rows = transform(old.messages)
         if (rows === old.messages) return@synchronized
+        if (rows == old.messages) {
+            rows.forEachIndexed { index, row -> old.messages[index].operatorCommentId = row.operatorCommentId }
+            return@synchronized
+        }
         val oldVideos = old.messages.filterIsInstance<UsedeskMessage.File>().toHashSet()
         rows.filterIsInstance<UsedeskMessage.File>().filter { it.file.isVideo() && it !in oldVideos }
             .forEach(thumbnailRepository::loadThumbnail)
@@ -617,7 +622,9 @@ internal class ChatImpl @Inject constructor(
                     copy(messages = messages.map { current ->
                         if (current is UsedeskMessageAgentText && current.id == agentMessage.id &&
                             current.rating?.options == rating.options
-                        ) current.copy(rating = current.rating.copy(selectedId = ratingId)) else current
+                        ) current.copy(rating = current.rating.copy(selectedId = ratingId)).also {
+                            it.operatorCommentId = current.operatorCommentId
+                        } else current
                     })
                 }
                 is SocketSendResponse.Error -> {
@@ -642,7 +649,12 @@ internal class ChatImpl @Inject constructor(
                         listOf(clientName, clientEmail, topic) + fields + offlineForm.message
                     val offlineFormMessage = strings.joinToString(separator = "\n")
                     initClientMessageRepository.offlineFormMessage = offlineFormMessage
-                    chatInited?.let { onChatInited(it, refreshHistory(it)) }
+                    chatInited?.let { initial ->
+                        val hadMessages = refreshHistory(initial)
+                        val metadata = initial.copy(messages = null)
+                        chatInited = metadata
+                        onChatInited(metadata, hadMessages)
+                    }
                     SendOfflineFormResult.Done
                 }
                 else -> {
@@ -739,6 +751,7 @@ internal class ChatImpl @Inject constructor(
         previousMessagesLoadingJob = ioScope.launch {
             while (true) {
                 val configuration = userInfoRepository.getConfiguration()
+                val startedAt = synchronized(history) { history.editSequence }
                 val response = apiRepository.loadPreviousMessages(
                     configuration,
                     oldestMessageId
@@ -746,7 +759,7 @@ internal class ChatImpl @Inject constructor(
                 when (response) {
                     is LoadPreviousMessageResponse.Done -> synchronized(history) {
                         ensureActive()
-                        updateHistory { history.prepend(it, response.comments) }
+                        updateHistory { history.prepend(it, response.comments, startedAt) }
                         setModel {
                             copy(
                                 previousPageIsLoading = false,
@@ -768,8 +781,10 @@ internal class ChatImpl @Inject constructor(
     override fun loadPreviousMessagesPage() {
         synchronized(history) {
             val model = modelFlow.value
-            val oldest = history.oldestCommentId ?: model.messages.firstOrNull()?.let { row ->
-                if (row is UsedeskMessage.File) row.file.content.toUri().getQueryParameter(COMMENT_ID_QUERY) ?: row.id
+            val oldest = history.oldestCommentId ?: model.messages.firstOrNull {
+                it !is UsedeskMessageOwner.Client || it.status == UsedeskMessageOwner.Client.Status.SUCCESSFULLY_SENT
+            }?.let { row ->
+                if (row is UsedeskMessage.File) row.file.operatorCommentId ?: row.file.content.toUri().getQueryParameter(COMMENT_ID_QUERY) ?: row.id
                 else row.id
             } ?: return
             if (model.previousPageIsAvailable && !model.previousPageIsLoading) {
@@ -785,38 +800,62 @@ internal class ChatImpl @Inject constructor(
         apiRepository.disconnect()
     }
 
-    private fun refreshOlderComments(firstId: String, targets: Map<String, AddMessage.Message>, token: String) {
+    private fun refreshOlderComments(
+        firstId: String,
+        latest: List<AddMessage.Message?>,
+        targets: Map<String, String?>,
+        gap: ((AddMessage.Message) -> Boolean)?,
+        token: String
+    ) {
         refreshOlderJob = ioScope.launch {
             val configuration = userInfoRepository.getConfiguration().copy(clientToken = token)
-            val oldest = targets.values.mapNotNull { it.createdAt?.removeSuffix("Z") }.minOrNull()
-            val received = mutableMapOf<String, AddMessage.Message>()
+            val oldest = targets.values.mapNotNull { it?.normalizedChatTimestamp() }.minOrNull()
+            val received = ArrayDeque<List<AddMessage.Message>>()
+            val order = AgentMessageHistory.ServerOrder().apply { prepend(latest) }
+            val found = mutableSetOf<String>()
             val visited = mutableSetOf<String>()
+            val readStarts = mutableMapOf<String, Long>()
+            var seekingOverlap = gap != null
             var cursor = firstId
-            while (visited.add(cursor)) {
+            while (true) {
+                val startedAt = synchronized(history) { history.editSequence }
                 val response = apiRepository.loadPreviousMessages(configuration, cursor)
                 ensureActive()
                 if (response !is LoadPreviousMessageResponse.Done) {
                     delay(REPEAT_DELAY)
-                    visited.remove(cursor)
                     continue
                 }
-                val page = response.comments.filterNotNull().filter { it.id != null }
-                for (raw in page) {
-                    val id = raw.id ?: continue
-                    val date = raw.createdAt?.removeSuffix("Z")
-                    if (id in targets || (date != null && oldest != null && date >= oldest)) received[id] = raw
+                visited.add(cursor)
+                val page = synchronized(history) {
+                    val normalized = history.normalizeSnapshot(response.comments).filterNotNull().filter { it.commentId != null }
+                    order.prepend(normalized)
+                    val overlap = if (seekingOverlap && gap != null) normalized.indexOfLast(gap) else -1
+                    received.addFirst(normalized.filterIndexed { index, raw ->
+                        val key = raw.operatorCommentId
+                        val date = raw.createdAt?.normalizedChatTimestamp()
+                        if (key != null) {
+                            if (key in targets) found.add(key)
+                            if (key !in readStarts || raw.file == null || !raw.text.isNullOrEmpty()) readStarts[key] = startedAt
+                        }
+                        key in targets || (date != null && oldest != null && date >= oldest) || (seekingOverlap && index > overlap)
+                    })
+                    if (overlap >= 0) seekingOverlap = false
+                    normalized
                 }
                 val first = page.firstOrNull()
-                val date = first?.createdAt?.removeSuffix("Z")
-                if (response.comments.isEmpty() || received.keys.containsAll(targets.keys) ||
-                    (oldest != null && date != null && date < oldest)) {
+                val next = first?.commentId
+                val date = first?.createdAt?.normalizedChatTimestamp()
+                val coveredTargets = found.containsAll(targets.keys) || (oldest != null && date != null && date < oldest)
+                val complete = response.comments.isEmpty() || (!seekingOverlap && coveredTargets)
+                if (complete || next == null || next in visited) {
+                    val checked = if (complete) targets else targets.filterKeys { it in found }
                     synchronized(history) {
                         ensureActive()
-                        updateHistory { history.reconcileOlder(it, targets, received) }
+                        updateHistory { history.reconcileOlder(it, checked, received.flatten(), readStarts, order) }
                     }
                     break
                 }
-                cursor = first?.id ?: break
+                cursor = next
             }
         }
     }
@@ -824,13 +863,16 @@ internal class ChatImpl @Inject constructor(
     private fun refreshHistory(chatInited: ChatInited): Boolean = synchronized(history) {
         refreshOlderJob?.cancel()
         val hadMessages = modelFlow.value.messages.isNotEmpty()
-        chatInited.messages?.let { comments ->
+        chatInited.messages?.let { raw ->
+            val normalized = history.normalizeSnapshot(raw)
             val limit = userInfoRepository.getConfiguration().messagesPageSize
-            updateHistory { history.refresh(it, comments, limit) }
-            val first = comments.firstOrNull()?.id
-            if (hadMessages && first != null && (limit <= 0 || comments.size >= limit)) {
-                val targets = history.olderOperators(comments)
-                if (targets.isNotEmpty()) refreshOlderComments(first, targets, chatInited.token)
+            val previous = modelFlow.value.messages
+            updateHistory { history.refreshNormalized(it, normalized, limit) }
+            val first = normalized.firstNotNullOfOrNull { it?.commentId }
+            if (hadMessages && first != null && (limit <= 0 || normalized.size >= limit)) {
+                val gap = history.findGap(previous, normalized)
+                val targets = history.olderOperators(normalized)
+                if (targets.isNotEmpty() || gap != null) refreshOlderComments(first, normalized, targets, gap, chatInited.token)
             }
         }
         hadMessages
@@ -918,10 +960,11 @@ internal class ChatImpl @Inject constructor(
         }
 
         override fun onChatInited(chatInited: ChatInited) {
-            this@ChatImpl.chatInited = chatInited
             val hadMessages = refreshHistory(chatInited)
+            val metadata = chatInited.copy(messages = null)
+            this@ChatImpl.chatInited = metadata
             ioScope.launch {
-                this@ChatImpl.onChatInited(chatInited, hadMessages)
+                this@ChatImpl.onChatInited(metadata, hadMessages)
             }
         }
 
@@ -941,9 +984,9 @@ internal class ChatImpl @Inject constructor(
             offlineFormSettings: UsedeskOfflineFormSettings,
             chatInited: ChatInited
         ) {
-            this@ChatImpl.chatInited = chatInited
             this@ChatImpl.offlineFormToChat =
                 offlineFormSettings.workType == WorkType.ALWAYS_ENABLED_CALLBACK_WITH_CHAT
+            this@ChatImpl.chatInited = if (offlineFormToChat) chatInited else null
             setModel {
                 copy(offlineFormSettings = offlineFormSettings)
             }

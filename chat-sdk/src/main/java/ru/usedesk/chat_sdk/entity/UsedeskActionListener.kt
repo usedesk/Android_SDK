@@ -27,10 +27,11 @@ interface UsedeskActionListener {
 
         val oldMessages = oldModel.messages
         val oldIndices = mutableMapOf<MessagePartKey, ArrayDeque<Int>>()
-        val oldIds = hashSetOf<String>()
+        val oldIds = hashSetOf<MessageId>()
         oldMessages.forEachIndexed { index, message ->
-            oldIndices.getOrPut(message.partKey()) { ArrayDeque(1) }.addLast(index)
-            oldIds.add(message.id)
+            val part = message.partKey()
+            oldIndices.getOrPut(part) { ArrayDeque(1) }.addLast(index)
+            oldIds.add(part.messageId)
         }
 
         val matched = BooleanArray(oldMessages.size)
@@ -39,13 +40,14 @@ interface UsedeskActionListener {
         val newClientLocalIds = hashSetOf<String>()
         for (message in newModel.messages) {
             (message as? UsedeskMessageOwner.Client)?.localId?.let(newClientLocalIds::add)
-            val index = oldIndices[message.partKey()]?.removeFirstOrNull()
+            val part = message.partKey()
+            val index = oldIndices[part]?.removeFirstOrNull()
             if (index != null) {
                 matched[index] = true
                 if (oldMessages[index] != message) {
                     updatedMessages.add(message)
                 }
-            } else if (message.id in oldIds) {
+            } else if (part.messageId in oldIds) {
                 updatedMessages.add(message)
             } else {
                 newMessages.add(message)
@@ -59,14 +61,21 @@ interface UsedeskActionListener {
     }
 }
 
-private data class MessagePartKey(
+internal data class MessageId(
     val id: String,
+    val operatorCommentId: String?
+)
+
+private data class MessagePartKey(
+    val messageId: MessageId,
     val type: Class<out UsedeskMessage>,
     val imageUrl: String?
 )
 
+internal val UsedeskMessage.messageId: MessageId get() = MessageId(id, operatorCommentId)
+
 private fun UsedeskMessage.partKey() = MessagePartKey(
-    id,
+    messageId,
     javaClass,
     (this as? UsedeskMessageAgentImage)?.file?.content
 )

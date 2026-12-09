@@ -93,10 +93,7 @@ internal class MessageResponseConverterImpl @Inject constructor() : MessageRespo
                     from.file.size!!,
                     from.file.name!!
                 )
-                val fileId = from.file.id?.takeIf { it.isNotBlank() }
-                    ?: from.file.attachmentId?.takeIf { it.isNotBlank() }
-                    ?: from.file.fileId?.takeIf { it.isNotBlank() }
-                    ?: id
+                val fileId = from.file.attachmentKey ?: id
                 val fileLocalId = from.payload?.messageId ?: fileId
 
                 when {

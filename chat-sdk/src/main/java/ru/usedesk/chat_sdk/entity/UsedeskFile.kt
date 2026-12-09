@@ -4,6 +4,7 @@ package ru.usedesk.chat_sdk.entity
 import android.os.Parcelable
 import android.webkit.MimeTypeMap
 import com.google.gson.annotations.SerializedName
+import kotlinx.parcelize.IgnoredOnParcel
 import kotlinx.parcelize.Parcelize
 
 @Parcelize
@@ -13,6 +14,10 @@ data class UsedeskFile(
     @SerializedName("size") val size: String,
     @SerializedName("name") val name: String
 ) : Parcelable {
+    @Transient
+    @IgnoredOnParcel
+    internal var operatorCommentId: String? = null
+
     fun isImage(): Boolean = type.startsWith(UsedeskFileInfo.IMAGE_TYPE)
 
     fun isVideo(): Boolean = type.startsWith(UsedeskFileInfo.VIDEO_TYPE)

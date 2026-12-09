@@ -28,8 +28,7 @@ internal sealed class SocketRequest(@SerializedName("type") val type: String) {
                 @SerializedName("os") val os: String,
                 @SerializedName("app_name") val appName: String,
                 @SerializedName("app_version") val appVersion: String,
-                @SerializedName("mobile_operator_name") val mobileOperatorName: String,
-                @SerializedName("sdk_version") val sdkVersion: String
+                @SerializedName("mobile_operator_name") val mobileOperatorName: String
             )
         }
 

@@ -181,8 +181,7 @@ internal class ChatApiImpl @Inject constructor(
             os = os,
             appName = appName,
             appVersion = appVersion,
-            mobileOperatorName = mobileOperatorName,
-            sdkVersion = BuildConfig.SDK_VERSION
+            mobileOperatorName = mobileOperatorName
         )
     }
 

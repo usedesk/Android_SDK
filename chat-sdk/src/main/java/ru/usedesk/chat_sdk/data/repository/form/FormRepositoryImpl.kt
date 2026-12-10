@@ -42,8 +42,10 @@ internal class FormRepositoryImpl @Inject constructor(
     private val mutex = Mutex()
     private val dbGson = Gson()
 
-    override suspend fun saveForm(form: UsedeskForm) {
-        formDao.save(form.toDb())
+    override suspend fun saveForm(form: UsedeskForm, isCurrent: () -> Boolean) {
+        mutex.withLock {
+            if (isCurrent()) formDao.save(form.toDb())
+        }
     }
 
     private fun UsedeskForm.toDb(): DbForm {
@@ -59,26 +61,13 @@ internal class FormRepositoryImpl @Inject constructor(
             id,
             userKey,
             rawFields,
-            state == UsedeskForm.State.SENT
+            state == UsedeskForm.State.SENT,
+            dbGson.toJson(definition())
         )
     }
 
     private suspend fun getDbForm(formId: String) =
         mutex.withLock { valueOrNull { formDao.get(formId) } }
-
-    private fun FieldInfo.toFieldText() = Field.Text(
-        id,
-        name,
-        required,
-        type = when (id) {
-            "email" -> Field.Text.Type.EMAIL
-            "phone" -> Field.Text.Type.PHONE
-            "name" -> Field.Text.Type.NAME
-            "note" -> Field.Text.Type.NOTE
-            "position" -> Field.Text.Type.POSITION
-            else -> Field.Text.Type.NONE
-        }
-    )
 
     override suspend fun loadForm(
         urlChatApi: String,
@@ -131,10 +120,18 @@ internal class FormRepositoryImpl @Inject constructor(
                     fields = loadedFields,
                     state = UsedeskForm.State.LOADED
                 )
-                val savedForm = when (val dbForm = getDbForm(formId)) {
+                val dbForm = getDbForm(formId)?.takeIf { it.userKey == userKey }
+                val savedForm = when (dbForm) {
                     null -> loadedForm
                     else -> {
                         val savedFields = dbGson.fromJson(dbForm.fields, JsonObject::class.java)
+                        val sameDefinition = dbForm.definition?.let { it == dbGson.toJson(loadedForm.definition()) }
+                            ?: (loadedFields.mapTo(hashSetOf()) { it.id }.containsAll(savedFields.keySet()) &&
+                                loadedFields.all { field ->
+                                    // 4.8 omitted unselected lists from the saved JSON, including required lists in drafts.
+                                    savedFields.has(field.id) || field is Field.List && (!dbForm.sent || !field.required)
+                                })
+                        if (!sameDefinition) return LoadFormResponse.Done(loadedForm)
                         loadedForm.copy(
                             fields = loadedForm.fields.map { field ->
                                 when (val savedValue = savedFields[field.id]?.asString) {
@@ -276,7 +273,6 @@ internal class FormRepositoryImpl @Inject constructor(
         return when (response?.status) {
             1 -> {
                 val newForm = form.copy(state = UsedeskForm.State.SENT)
-                saveForm(newForm)
                 SendFormResponse.Done(newForm)
             }
             else -> SendFormResponse.Error(response?.code)
@@ -325,3 +321,26 @@ internal class FormRepositoryImpl @Inject constructor(
         )
     }
 }
+
+internal fun UsedeskForm.definition() = fields.map { field ->
+    val kind = when (field) {
+        is Field.CheckBox -> listOf("checkbox")
+        is Field.Text -> listOf("text", field.type.name)
+        is Field.List -> listOf("list", field.parentId, field.items.map { listOf(it.id, it.name, it.parentItemsId) })
+    }
+    listOf(field.id, field.name, field.required, kind)
+}
+
+internal fun FieldInfo.toFieldText() = Field.Text(
+    id,
+    name,
+    required,
+    type = when (id) {
+        "email" -> Field.Text.Type.EMAIL
+        "phone" -> Field.Text.Type.PHONE
+        "name" -> Field.Text.Type.NAME
+        "note" -> Field.Text.Type.NOTE
+        "position" -> Field.Text.Type.POSITION
+        else -> Field.Text.Type.NONE
+    }
+)

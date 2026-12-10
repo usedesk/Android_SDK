@@ -8,8 +8,8 @@ import ru.usedesk.chat_sdk.data.repository.form.entity.FormDao
 
 @Database(
     entities = [DbForm::class],
-    version = 2,
-    autoMigrations = [AutoMigration(1, 2)]
+    version = 3,
+    autoMigrations = [AutoMigration(1, 2), AutoMigration(2, 3)]
 )
 internal abstract class ChatDatabase : RoomDatabase() {
     abstract fun formDao(): FormDao

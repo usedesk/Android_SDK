@@ -1,16 +1,16 @@
 
 package ru.usedesk.chat_sdk.data.repository.api.entity
 
-import android.net.Uri
 import com.google.gson.annotations.SerializedName
 import ru.usedesk.common_sdk.api.UsedeskApiRepository.MultipartRequest
 import ru.usedesk.common_sdk.api.entity.UsedeskApiError
+import ru.usedesk.common_sdk.api.multipart.UsedeskMultipartConverter.UploadFile
 
 internal interface SendFile {
     class Request(
         @SerializedName("token") val token: String?,
         @SerializedName("message_id") val messageId: String,
-        @SerializedName("file") val file: Uri
+        @SerializedName("file") val file: UploadFile
     ) : MultipartRequest(
         "chat_token" to token,
         "message_id" to messageId,

@@ -16,3 +16,17 @@ sealed interface UsedeskMessage {
         val file: UsedeskFile
     }
 }
+
+internal var UsedeskMessage.operatorCommentId: String?
+    get() = when (this) {
+        is UsedeskMessageAgentText -> operatorCommentId
+        is UsedeskMessage.File -> file.operatorCommentId
+        else -> null
+    }
+    set(value) {
+        when (this) {
+            is UsedeskMessageAgentText -> operatorCommentId = value
+            is UsedeskMessage.File -> file.operatorCommentId = value
+            else -> Unit
+        }
+    }

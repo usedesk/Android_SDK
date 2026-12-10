@@ -10,5 +10,6 @@ internal class DbForm(
     val id: String,
     val userKey: String,
     val fields: String,
-    val sent: Boolean
+    val sent: Boolean,
+    val definition: String? = null
 )

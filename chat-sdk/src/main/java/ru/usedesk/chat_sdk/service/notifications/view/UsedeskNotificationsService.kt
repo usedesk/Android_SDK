@@ -22,6 +22,8 @@ import kotlinx.coroutines.sync.withLock
 import ru.usedesk.chat_sdk.R
 import ru.usedesk.chat_sdk.UsedeskChatSdk
 import ru.usedesk.chat_sdk.domain.UsedeskChat
+import ru.usedesk.chat_sdk.entity.MessageId
+import ru.usedesk.chat_sdk.entity.messageId
 import ru.usedesk.chat_sdk.entity.UsedeskActionListener
 import ru.usedesk.chat_sdk.entity.UsedeskChatConfiguration
 import ru.usedesk.chat_sdk.entity.UsedeskMessage
@@ -47,6 +49,7 @@ abstract class UsedeskNotificationsService : Service() {
     protected open val fileMessage: String by lazy { getString(R.string.usedesk_notification_file_message) }
 
     private var model = Model()
+    private val unread = mutableSetOf<MessageId>()
     private val mainScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private val modelMutex = Mutex()
     private var listeningChat: UsedeskChat? = null
@@ -63,18 +66,17 @@ abstract class UsedeskNotificationsService : Service() {
             updatedMessages: List<UsedeskMessage>,
             removedMessages: List<UsedeskMessage>
         ) {
-            newMessages.forEach { message ->
-                if (message is UsedeskMessageOwner.Agent) {
-                    updateModel(this) {
-                        copy(
-                            message = message,
-                            count = when (this@UsedeskNotificationsService.model.message) {
-                                null -> 1
-                                else -> this@UsedeskNotificationsService.model.count + 1
-                            }
-                        )
-                    }
+            if (newMessages.none { it is UsedeskMessageOwner.Agent } &&
+                updatedMessages.none { it is UsedeskMessageOwner.Agent } &&
+                removedMessages.none { it is UsedeskMessageOwner.Agent }
+            ) return
+            updateModel(this) {
+                for (message in newMessages) {
+                    if (message is UsedeskMessageOwner.Agent) unread.add(message.messageId)
                 }
+                val remaining = model.messages.filter { it is UsedeskMessageOwner.Agent && it.messageId in unread }
+                unread.retainAll(remaining.mapTo(hashSetOf()) { it.messageId })
+                Model(remaining.lastOrNull(), remaining.size)
             }
         }
     }
@@ -84,8 +86,11 @@ abstract class UsedeskNotificationsService : Service() {
             modelMutex.withLock {
                 if (!isStopping && (listener == null || actionListener === listener)) {
                     try {
-                        model = model.onUpdate()
-                        model.render()
+                        val next = model.onUpdate()
+                        if (next != model) {
+                            model = next
+                            next.render()
+                        }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: RuntimeException) {
@@ -156,6 +161,7 @@ abstract class UsedeskNotificationsService : Service() {
             if (listeningChat !== chat) {
                 detachChat()
                 model = Model()
+                unread.clear()
                 listeningChat = chat
                 createActionListener().also {
                     actionListener = it
@@ -191,8 +197,12 @@ abstract class UsedeskNotificationsService : Service() {
     }
 
     private fun Model.render() {
-        createNotification()?.also(this@UsedeskNotificationsService::showNotification)
+        val notification = createNotification()
+        if (notification != null) showNotification(notification)
+        else if (message == null) onNotificationsCleared()
     }
+
+    internal open fun onNotificationsCleared() = Unit
 
     protected abstract fun showNotification(notification: Notification)
 
@@ -237,7 +247,10 @@ abstract class UsedeskNotificationsService : Service() {
     }
 
     protected fun resetModel() {
-        updateModel { Model() }
+        updateModel {
+            unread.clear()
+            Model()
+        }
     }
 
     override fun onDestroy() {

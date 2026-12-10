@@ -2,12 +2,15 @@
 package ru.usedesk.common_sdk
 
 import android.util.Log
+import java.util.concurrent.CancellationException
+import java.util.concurrent.CopyOnWriteArraySet
 
 object UsedeskLog {
     private const val LOG_KEY = "USEDESK_DBG"
 
+    @Volatile
     private var logsEnabled = false
-    private var listeners = mutableSetOf<(String) -> Unit>()
+    private val listeners = CopyOnWriteArraySet<(String) -> Unit>()
 
     fun enable() {
         logsEnabled = true
@@ -30,7 +33,13 @@ object UsedeskLog {
             val fullLog = "$logPrefix: ${log()}"
             Log.d(LOG_KEY, fullLog)
             listeners.forEach { listener ->
-                listener(fullLog)
+                try {
+                    listener(fullLog)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e(LOG_KEY, "Log listener failed", e)
+                }
             }
         }
     }

@@ -59,8 +59,9 @@ abstract class UsedeskApiRepository<API>(
         progressFlow: MutableStateFlow<Pair<Long, Long>>? = null
     ): RESPONSE? {
         UsedeskLog.onLog("multipartBody") { "${request::class.java}\n" + gson.toJson(request.parts) }
-        val multipartParts =
+        val multipartParts by lazy(LazyThreadSafetyMode.NONE) {
             request.parts.mapNotNull { multipartConverter.convert(it, progressFlow) }
+        }
         return executeSafe(
             urlApi,
             responseClass
@@ -91,6 +92,8 @@ abstract class UsedeskApiRepository<API>(
             }.firstOrNull()
 
             response?.body()?.string()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             e.printStackTrace()
             null

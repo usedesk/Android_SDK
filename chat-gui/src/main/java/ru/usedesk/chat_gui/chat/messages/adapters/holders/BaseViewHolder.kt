@@ -16,7 +16,7 @@ internal sealed class BaseViewHolder(rootView: View) :
     RecyclerView.ViewHolder(rootView) {
     protected var viewHolderScope = CoroutineScope(Dispatchers.Main)
 
-    open fun bind(
+    fun bind(
         messageId: String,
         item: MessageFormAdapter.Item,
         scope: CoroutineScope,
@@ -26,6 +26,17 @@ internal sealed class BaseViewHolder(rootView: View) :
         viewHolderScope = CoroutineScope(
             scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job])
         )
+        bindItem(messageId, item, stateFlow)
+    }
+
+    protected abstract fun bindItem(
+        messageId: String,
+        item: MessageFormAdapter.Item,
+        stateFlow: StateFlow<MessagesViewModel.State>
+    )
+
+    fun recycle() {
+        viewHolderScope.cancel()
     }
 
     companion object {

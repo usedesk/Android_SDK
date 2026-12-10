@@ -14,6 +14,12 @@ The ["Example" folder](https://github.com/usedesk/Android_SDK/tree/master/app/sr
 
 At the moment, the minimum version of the OS that is supported by the SDK — **Android 7.0 (API 24)**
 
+### Build requirements
+
+The SDK requires `compileSdk` 36 or newer and Android Gradle Plugin 8.9.1 or newer. These requirements come from the SDK and dependency AAR metadata.
+
+The libraries target JVM 17 and are compiled with Kotlin 2.4.20. The application's Kotlin compiler must support metadata produced by this version.
+
 ### SDK components
 
 **[Chat SDK](https://github.com/usedesk/Android_SDK/tree/master/chat-sdk/src/main/java/ru/usedesk/chat_sdk/)** — chat library

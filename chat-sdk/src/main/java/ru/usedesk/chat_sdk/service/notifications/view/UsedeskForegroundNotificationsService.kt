@@ -60,6 +60,10 @@ abstract class UsedeskForegroundNotificationsService : UsedeskNotificationsServi
         stopAfterFailure(error)
     }
 
+    internal override fun onNotificationsCleared() {
+        showNotification(createStartNotification())
+    }
+
     override fun showNotification(notification: Notification) {
         if (!isStopping) {
             validateNotification(notification)

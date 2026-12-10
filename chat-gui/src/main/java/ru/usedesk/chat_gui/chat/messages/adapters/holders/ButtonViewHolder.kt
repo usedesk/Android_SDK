@@ -1,7 +1,6 @@
 package ru.usedesk.chat_gui.chat.messages.adapters.holders
 
 import android.view.View
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -34,10 +33,9 @@ internal class ButtonViewHolder(
         binding.pbLoading.visibility = View.INVISIBLE
     }
 
-    override fun bind(
+    override fun bindItem(
         messageId: String,
         item: Item,
-        scope: CoroutineScope,
         stateFlow: StateFlow<MessagesViewModel.State>
     ) {
         item as ItemButton
@@ -59,10 +57,13 @@ internal class ButtonViewHolder(
                 }.launchIn(viewHolderScope)
             }
             else -> {
+                binding.lBtn.visibility = View.VISIBLE
                 binding.lBtn.setCardBackgroundColor(backgroundDefault)
                 binding.pbLoading.visibility = View.GONE
                 binding.tvTitle.run {
                     text = item.button.name
+                    visibility = View.VISIBLE
+                    isFocusable = true
                     setOnClickListener { onEvent(Event.MessageButtonClick(item.button)) }
                 }
             }

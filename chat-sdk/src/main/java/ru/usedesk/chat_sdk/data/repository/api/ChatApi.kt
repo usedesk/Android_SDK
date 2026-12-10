@@ -3,6 +3,7 @@ package ru.usedesk.chat_sdk.data.repository.api
 
 import androidx.annotation.CheckResult
 import kotlinx.coroutines.flow.MutableStateFlow
+import ru.usedesk.chat_sdk.data.repository.api.loader.socket._entity.SocketResponse
 import ru.usedesk.chat_sdk.entity.ChatInited
 import ru.usedesk.chat_sdk.entity.UsedeskChatConfiguration
 import ru.usedesk.chat_sdk.entity.UsedeskFileInfo
@@ -94,7 +95,7 @@ internal interface ChatApi {
     }
 
     sealed interface LoadPreviousMessageResponse {
-        class Done(val messages: List<UsedeskMessage>) : LoadPreviousMessageResponse
+        class Done(val comments: List<SocketResponse.AddMessage.Message?>) : LoadPreviousMessageResponse
         class Error(val code: Int?) : LoadPreviousMessageResponse
     }
 
@@ -110,9 +111,9 @@ internal interface ChatApi {
         fun onFeedback()
         fun onException(exception: Exception)
         fun onChatInited(chatInited: ChatInited)
-        fun onMessagesOldReceived(messages: List<UsedeskMessage>)
-        fun onMessagesNewReceived(messages: List<UsedeskMessage>)
-        fun onMessageUpdated(message: UsedeskMessage)
+        fun onAgentMessage(message: SocketResponse.AddMessage.Message)
+        fun onAgentMessageChanged(change: SocketResponse.ChangeMessage.Change)
+        fun onMessagesNewReceived(messages: List<UsedeskMessage>, localId: String?)
         fun onOfflineForm(offlineFormSettings: UsedeskOfflineFormSettings, chatInited: ChatInited)
         fun onSetEmailSuccess()
     }

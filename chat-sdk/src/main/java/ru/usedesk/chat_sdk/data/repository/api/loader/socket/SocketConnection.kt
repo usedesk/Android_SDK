@@ -9,6 +9,7 @@ import io.socket.engineio.client.transports.WebSocket
 import org.json.JSONObject
 import ru.usedesk.chat_sdk.data.repository.api.loader.socket._entity.SocketRequest
 import ru.usedesk.chat_sdk.data.repository.api.loader.socket._entity.SocketResponse.AddMessage
+import ru.usedesk.chat_sdk.data.repository.api.loader.socket._entity.SocketResponse.ChangeMessage
 import ru.usedesk.chat_sdk.data.repository.api.loader.socket._entity.SocketResponse.ErrorResponse
 import ru.usedesk.chat_sdk.data.repository.api.loader.socket._entity.SocketResponse.FeedbackResponse
 import ru.usedesk.chat_sdk.data.repository.api.loader.socket._entity.SocketResponse.Inited
@@ -17,6 +18,7 @@ import ru.usedesk.common_sdk.UsedeskLog
 import ru.usedesk.common_sdk.api.UsedeskOkHttpClientFactory
 import ru.usedesk.common_sdk.entity.exceptions.UsedeskSocketException
 import java.net.HttpURLConnection
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal class SocketConnection(
     private val gson: Gson,
@@ -26,6 +28,7 @@ internal class SocketConnection(
     private val eventListener: SocketApi.EventListener
 ) {
     private val socket: Socket
+    private val closed = AtomicBoolean()
 
     init {
         val okHttpClient = usedeskOkHttpClientFactory.createInstance()
@@ -39,6 +42,7 @@ internal class SocketConnection(
             }
         ).apply {
             on(Socket.EVENT_CONNECT) {
+                if (closed.get()) return@on
                 eventListener.onConnected()
                 sendRequest(initChatRequest)
             }
@@ -65,6 +69,7 @@ internal class SocketConnection(
         val responseClass = when (val type = jsonObject.get("type").asString) {
             "@@chat/current/INITED" -> Inited::class.java
             "@@chat/current/ADD_MESSAGE" -> AddMessage::class.java
+            "@@chat/current/CHANGE_MESSAGE" -> ChangeMessage::class.java
             "@@chat/current/CALLBACK_ANSWER" -> FeedbackResponse::class.java
             "@@chat/current/SET" -> SetClient::class.java
             "@@redbone/ERROR" -> ErrorResponse::class.java
@@ -82,7 +87,9 @@ internal class SocketConnection(
     private fun onResponse(rawResponse: String) {
         try {
             UsedeskLog.onLog("Socket.rawResponse") { rawResponse }
-            when (val response = parse(rawResponse)) {
+            val response = parse(rawResponse)
+            if (closed.get()) return
+            when (response) {
                 is ErrorResponse -> {
                     val usedeskSocketException = when (response.code) {
                         HttpURLConnection.HTTP_FORBIDDEN -> {
@@ -107,10 +114,11 @@ internal class SocketConnection(
                 is Inited -> eventListener.onInited(response)
                 is SetClient -> eventListener.onSetEmailSuccess()
                 is AddMessage -> eventListener.onNew(response)
+                is ChangeMessage -> response.message?.let(eventListener::onMessageChanged)
                 is FeedbackResponse -> eventListener.onFeedback()
             }
         } catch (e: Exception) {
-            eventListener.onException(e)
+            if (!closed.get()) eventListener.onException(e)
         }
     }
 
@@ -124,6 +132,7 @@ internal class SocketConnection(
     fun isConnected() = socket.connected()
 
     fun disconnect() {
+        if (closed.getAndSet(true)) return
         socket.run {
             off(Socket.EVENT_CONNECT)
             off(Socket.EVENT_CONNECT_ERROR)

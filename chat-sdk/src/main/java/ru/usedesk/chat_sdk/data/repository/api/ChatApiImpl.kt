@@ -101,21 +101,20 @@ internal class ChatApiImpl @Inject constructor(
         }
 
         override fun onNew(messageResponse: SocketResponse.AddMessage) {
-            val messages = messageResponseConverter.convert(messageResponse.message)
-            val updatedMessages = messages.filter {
-                it is UsedeskMessageOwner.Client && it.id != it.localId
+            val rawMessage = messageResponse.message ?: return
+            if (rawMessage.type == SocketResponse.AddMessage.TYPE_OPERATOR_TO_CLIENT) {
+                eventListener.onAgentMessage(rawMessage)
+                return
             }
-            messages.asSequence()
-                .filterIsInstance<UsedeskMessageOwner.Client>()
-                .mapNotNull { requestDeferredMap[it.localId] }
-                .firstOrNull()
-                ?.complete(SocketSendResponse.Done)
+            val messages = messageResponseConverter.convert(rawMessage)
+            if (messages.isEmpty()) return
+            val localId = rawMessage.payload?.messageId?.takeIf { messages.first() is UsedeskMessageOwner.Client }
+            if (localId != null) requestDeferredMap[localId]?.complete(SocketSendResponse.Done)
+            eventListener.onMessagesNewReceived(messages, localId)
+        }
 
-            val newMessages = messages.filter { it !in updatedMessages }
-            if (newMessages.isNotEmpty()) {
-                eventListener.onMessagesNewReceived(newMessages)
-            }
-            updatedMessages.forEach { eventListener.onMessageUpdated(it) }
+        override fun onMessageChanged(change: SocketResponse.ChangeMessage.Change) {
+            eventListener.onAgentMessageChanged(change)
         }
 
         override fun onSetEmailSuccess() {
@@ -182,8 +181,7 @@ internal class ChatApiImpl @Inject constructor(
             os = os,
             appName = appName,
             appVersion = appVersion,
-            mobileOperatorName = mobileOperatorName,
-            sdkVersion = BuildConfig.SDK_VERSION
+            mobileOperatorName = mobileOperatorName
         )
     }
 
@@ -246,7 +244,7 @@ internal class ChatApiImpl @Inject constructor(
             val request = SendFile.Request(
                 token = configuration.clientToken,
                 messageId = messageId,
-                file = fileInfo.uri
+                file = UsedeskMultipartConverter.UploadFile(fileInfo.uri, fileInfo.name, fileInfo.type)
             )
 
             val response = doRequestMultipart(
@@ -313,12 +311,16 @@ internal class ChatApiImpl @Inject constructor(
                 side,
                 side
             )
-            originalBitmap.recycle()
+            if (originalBitmap !== quadBitmap) {
+                originalBitmap.recycle()
+            }
             val avatarBitmap = quadBitmap.scale(
                 width = AVATAR_SIZE,
                 height = AVATAR_SIZE
             )
-            quadBitmap.recycle()
+            if (quadBitmap !== avatarBitmap) {
+                quadBitmap.recycle()
+            }
             avatarBitmap.compress(
                 Bitmap.CompressFormat.JPEG,
                 100,
@@ -352,13 +354,9 @@ internal class ChatApiImpl @Inject constructor(
                 commentId = it.commentId
             )
         }
-        return when (response?.items) {
+        return when (val comments = response?.items) {
             null -> LoadPreviousMessageResponse.Error(response?.code)
-            else -> {
-                val messages = response.items.flatMap(messageResponseConverter::convert)
-                eventListener.onMessagesOldReceived(messages)
-                LoadPreviousMessageResponse.Done(messages)
-            }
+            else -> LoadPreviousMessageResponse.Done(comments.asList())
         }
     }
 

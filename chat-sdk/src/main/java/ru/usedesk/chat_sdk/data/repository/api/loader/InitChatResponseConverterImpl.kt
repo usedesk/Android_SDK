@@ -7,16 +7,13 @@ import ru.usedesk.chat_sdk.entity.UsedeskOfflineFormSettings
 import ru.usedesk.common_sdk.api.UsedeskApiRepository.Companion.valueOrNull
 import javax.inject.Inject
 
-internal class InitChatResponseConverterImpl @Inject constructor(
-    private val messageResponseConverter: MessageResponseConverter
-) : InitChatResponseConverter {
+internal class InitChatResponseConverterImpl @Inject constructor() : InitChatResponseConverter {
 
     override fun convert(from: SocketResponse.Inited): ChatInited {
-        val messages = convert(from.setup?.messages ?: listOf()).flatten()
         return ChatInited(
             from.token!!,
             true,
-            messages,
+            from.setup?.messages,
             convert(from.setup?.callbackSettings, from.setup!!.noOperators),
             from.setup.ticket?.statusId,
             from.setup.ticket?.clientId
@@ -66,7 +63,4 @@ internal class InitChatResponseConverterImpl @Inject constructor(
         noOperators == true,
         UsedeskOfflineFormSettings.WorkType.NEVER
     )
-
-    private fun convert(messages: List<SocketResponse.AddMessage.Message?>) =
-        messages.map(messageResponseConverter::convert)
 }

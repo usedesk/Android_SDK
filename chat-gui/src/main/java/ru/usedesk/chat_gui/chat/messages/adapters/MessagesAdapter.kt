@@ -17,6 +17,7 @@ import android.widget.TextView
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.core.text.HtmlCompat
+import androidx.core.view.children
 import androidx.core.view.isVisible
 import androidx.core.view.marginBottom
 import androidx.core.view.marginLeft
@@ -165,8 +166,8 @@ internal class MessagesAdapter(
             dateBinding.rootView.y = 0f
             dateBinding.rootView.visibility = View.INVISIBLE
 
-            items.indices.asSequence()
-                .mapNotNull(recyclerView::findViewHolderForAdapterPosition)
+            recyclerView.children
+                .map(recyclerView::getChildViewHolder)
                 .filterIsInstance<DateViewHolder>()
                 .forEach { it.binding.rootView.visibility = View.VISIBLE }
 
@@ -222,15 +223,13 @@ internal class MessagesAdapter(
         getGlobalVisibleRect(this)
     }
 
-    private fun isAtBottom(): Boolean {
-        val visibleBottom = recyclerView.computeVerticalScrollOffset() + recyclerView.height
-        val contentHeight = recyclerView.computeVerticalScrollRange()
-        return visibleBottom >= contentHeight
-    }
-
     private fun ChatItem.Message.isIdEquals(otherMessage: ChatItem.Message): Boolean {
         val msg = message
         val otherMsg = otherMessage.message
+        if (msg.javaClass != otherMsg.javaClass) return false
+        if (msg is UsedeskMessageAgentImage && otherMsg is UsedeskMessageAgentImage) {
+            return msg.id == otherMsg.id && msg.file.content == otherMsg.file.content
+        }
         return (msg.id == otherMsg.id) || (msg is UsedeskMessageOwner.Client &&
                 otherMsg is UsedeskMessageOwner.Client &&
                 msg.localId == otherMsg.localId)
@@ -238,6 +237,12 @@ internal class MessagesAdapter(
 
     private fun onMessages(messages: List<ChatItem>) {
         val oldItems = items
+        val newestRow = layoutManager.findViewByPosition(0)
+        val followBottom = when {
+            oldItems.isEmpty() -> !saved
+            newestRow == null -> false
+            else -> layoutManager.getDecoratedBottom(newestRow) <= recyclerView.height - recyclerView.paddingBottom
+        }
         items = messages
 
         DiffUtil.calculateDiff(object : DiffUtil.Callback() {
@@ -265,44 +270,18 @@ internal class MessagesAdapter(
             override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
                 val old = oldItems[oldItemPosition]
                 val new = items[newItemPosition]
-                val result = when (new) {
-                    is ChatItem.ChatDate,
-                    is ChatItem.Loading,
-                    is ChatItem.MessageAgentName -> true
-                    is ChatItem.Message -> when {
-                        old !is ChatItem.Message -> false
-                        (new.isLastOfGroup != old.isLastOfGroup) -> false
-                        (new.message as? UsedeskMessage.Text)?.convertedText !=
-                                (old.message as? UsedeskMessage.Text)?.convertedText -> false
-                        (new.message as? UsedeskMessage.File)?.file?.content !=
-                                (old.message as? UsedeskMessage.File)?.file?.content -> false
-                        (new.message as? UsedeskMessageOwner.Client)?.status !=
-                                (old.message as? UsedeskMessageOwner.Client)?.status -> false
-                        (new as? ChatItem.Message.Agent)?.showAvatar !=
-                                (old as? ChatItem.Message.Agent)?.showAvatar -> false
-                        (new as? ChatItem.Message.Agent)?.showName !=
-                                (old as? ChatItem.Message.Agent)?.showName -> false
-                        else -> true
-                    }
-                }
-                return result
+                return new !is ChatItem.Message || new == old
             }
         }).dispatchUpdatesTo(this)
 
-        if (messages.isNotEmpty() || stateRestorationPolicy != StateRestorationPolicy.ALLOW) {
+        recyclerView.post {
+            stateRestorationPolicy = StateRestorationPolicy.ALLOW
             recyclerView.post {
-                stateRestorationPolicy = StateRestorationPolicy.ALLOW
-                recyclerView.post {
-                    updateFloatingDate()
-                    updateFirstVisibleIndex()
-                }
+                updateFloatingDate()
+                updateFirstVisibleIndex()
             }
         }
-        val isScrollToBottom = when {
-            oldItems.isEmpty() -> !saved
-            else -> isAtBottom()
-        }
-        if (isScrollToBottom) {
+        if (followBottom && messages.isNotEmpty()) {
             recyclerView.scrollToPosition(0)
         }
 

@@ -281,6 +281,18 @@ internal class MediaPlayerAdapter(
         fullscreenListener?.getFullscreenLayout()?.visibility = View.GONE
     }
 
+    fun onMediaRemoved(url: String) {
+        val model = playerViewModel.modelFlow.value
+        if (url.isEmpty() || model.key != url) return
+
+        lastMinimizeView = currentMinimizeView
+        currentMinimizeView = null
+        playerViewModel.lastPlaying = false
+        exoPlayer.clearMediaItems()
+        playerViewModel.reset()
+        if (model.fullscreen) applyFullscreen(false)
+    }
+
     fun detachPlayer(key: String): Boolean {
         val model = playerViewModel.modelFlow.value
         return if (model.key == key && !model.fullscreen) {

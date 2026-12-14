@@ -1,7 +1,6 @@
 package ru.usedesk.chat_gui.chat.messages.adapters.holders
 
 import androidx.core.text.HtmlCompat
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -26,10 +25,9 @@ internal class CheckBoxViewHolder(
     private val textColorEnabled = binding.styleValues.getColor(commonR.attr.usedesk_text_color_1)
     private val textColorDisabled = binding.styleValues.getColor(commonR.attr.usedesk_text_color_2)
 
-    override fun bind(
+    override fun bindItem(
         messageId: String,
         item: Item,
-        scope: CoroutineScope,
         stateFlow: StateFlow<MessagesViewModel.State>
     ) {
         item as ItemCheckBox
@@ -39,7 +37,7 @@ internal class CheckBoxViewHolder(
             val form = state.formMap[messageId]
             if (form != null) {
                 val newCheckbox =
-                    form.fields.firstOrNull { it.id == item.fieldId } as Field.CheckBox
+                    form.fields.firstOrNull { it.id == item.fieldId } as? Field.CheckBox ?: return@onEach
                 val newFormState = form.state
                 if (checkbox != newCheckbox || formState != newFormState) {
                     checkbox = newCheckbox

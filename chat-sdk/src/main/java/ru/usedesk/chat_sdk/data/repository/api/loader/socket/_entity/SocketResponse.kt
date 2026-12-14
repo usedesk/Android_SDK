@@ -1,7 +1,9 @@
 
 package ru.usedesk.chat_sdk.data.repository.api.loader.socket._entity
 
+import com.google.gson.JsonElement
 import com.google.gson.annotations.SerializedName
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 internal sealed interface SocketResponse {
     class Inited(
@@ -73,7 +75,7 @@ internal sealed interface SocketResponse {
             const val TYPE_BOT_TO_CLIENT = "bot_to_client"
         }
 
-        class Message(
+        data class Message(
             @SerializedName("payload") val payload: Payload?,
             @SerializedName("id") val id: String?,
             @SerializedName("type") val type: String?,
@@ -81,9 +83,28 @@ internal sealed interface SocketResponse {
             @SerializedName("createdAt")
             val createdAt: String?,
             @SerializedName("name") val name: String?,
-            @SerializedName("chat") val chat: Any?,
-            @SerializedName("file") val file: File?
+            @SerializedName("chat") val chat: JsonElement?,
+            @SerializedName("file") val file: File?,
+            @SerializedName("changes_status_updated_at") val updatedAt: String? = null,
+            @SerializedName("user") val user: JsonElement? = null
         ) {
+
+            @Transient
+            internal var inferredOwner = false
+
+            val commentId: String?
+                get() = explicitCommentId ?: id
+
+            val operatorCommentId: String?
+                get() = if (type == TYPE_OPERATOR_TO_CLIENT) commentId else null
+
+            val explicitCommentId: String?
+                get() = payload?.commentId?.takeIf { it.isNotBlank() } ?: file?.content
+                    ?.takeIf { "ticket_comment_id" in it }
+                    ?.toHttpUrlOrNull()?.queryParameter("ticket_comment_id")?.takeIf { it.isNotBlank() }
+
+            val chatId: String? get() = chat?.identifier()
+            val authorId: String? get() = user?.identifier()
 
             class File(
                 @SerializedName("name") val name: String?,
@@ -93,7 +114,12 @@ internal sealed interface SocketResponse {
                 @SerializedName("fileId") val fileId: String?,
                 @SerializedName("id") val id: String? = null,
                 @SerializedName("attachmentId") val attachmentId: String? = null
-            )
+            ) {
+                val attachmentKey: String?
+                    get() = id?.takeIf { it.isNotBlank() }
+                        ?: attachmentId?.takeIf { it.isNotBlank() }
+                        ?: fileId?.takeIf { it.isNotBlank() }
+            }
 
             class Payload(
                 @SerializedName("buttons") val buttons: Array<Button?>?,
@@ -101,7 +127,8 @@ internal sealed interface SocketResponse {
                 @SerializedName("userRating")
                 val userRating: String? = null,
                 @SerializedName("avatar") val avatar: String? = null,
-                @SerializedName("message_id") val messageId: String? = null
+                @SerializedName("message_id") val messageId: String? = null,
+                @SerializedName("comment_id") val commentId: String? = null
             ) {
 
                 class Button {
@@ -125,6 +152,18 @@ internal sealed interface SocketResponse {
         }
     }
 
+    class ChangeMessage(@SerializedName("message") val message: Change?) : SocketResponse {
+        class Change(
+            @SerializedName("id") val id: String?,
+            @SerializedName("chat") private val rawChat: JsonElement?,
+            @SerializedName("status") val status: String?,
+            @SerializedName("changes_status_updated_at") val updatedAt: String?,
+            @SerializedName("text") val text: String?
+        ) {
+            val chat: String? get() = rawChat?.identifier()
+        }
+    }
+
     class FeedbackResponse(@SerializedName("answer") val answer: Answer?) : SocketResponse {
         class Answer(@SerializedName("status") val status: Boolean? = null)
     }
@@ -133,4 +172,9 @@ internal sealed interface SocketResponse {
         @SerializedName("message") val message: String? = null
         @SerializedName("code") val code: Int? = null
     }
+}
+
+private fun JsonElement.identifier(): String? {
+    val value = if (isJsonObject) asJsonObject["id"] else this
+    return value?.takeIf { it.isJsonPrimitive }?.asString
 }

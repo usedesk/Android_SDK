@@ -5,6 +5,8 @@ import android.content.Context
 import com.google.gson.Gson
 import dagger.Binds
 import dagger.Module
+import ru.usedesk.chat_sdk.data.repository.api.ChatApi
+import ru.usedesk.chat_sdk.data.repository.api.ChatApiImpl
 import dagger.Provides
 import ru.usedesk.chat_sdk.data.repository.api.loader.MessageResponseConverter
 import ru.usedesk.chat_sdk.data.repository.api.loader.file.FileLoader
@@ -29,6 +31,13 @@ internal interface ChatModule
 @Module
 internal class ChatModuleProvides {
     @[Provides ChatScope]
+    fun cachedMessagesRepository(
+        configuration: UsedeskChatConfiguration,
+        storage: UsedeskMessagesRepository,
+        fileLoader: FileLoader
+    ): CachedMessagesRepository = CachedMessagesRepositoryImpl.open(configuration, storage, fileLoader)
+
+    @[Provides ChatScope]
     fun provideMessagesRepository(
         customMessagesRepository: UsedeskCustom<UsedeskMessagesRepository>,
         appContext: Context,
@@ -46,13 +55,13 @@ internal class ChatModuleProvides {
 @Module
 internal interface ChatModuleBinds {
     @[Binds ChatScope]
+    fun apiRepository(repository: ChatApiImpl): ChatApi
+
+    @[Binds ChatScope]
     fun thumbnailRepository(repository: ThumbnailRepositoryImpl): ThumbnailRepository
 
     @[Binds ChatScope]
     fun chatInteractor(interactor: ChatImpl): UsedeskChat
-
-    @[Binds ChatScope]
-    fun cachedMessagesRepository(interactor: CachedMessagesRepositoryImpl): CachedMessagesRepository
 
     @[Binds ChatScope]
     fun formRepository(repository: FormRepositoryImpl): FormRepository

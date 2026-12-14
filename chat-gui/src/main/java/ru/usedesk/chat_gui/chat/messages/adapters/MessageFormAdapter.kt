@@ -44,6 +44,7 @@ internal class MessageFormAdapter(
     private var messageId: String = ""
     private var items = listOf<Item>()
     private var buttons = listOf<Button>()
+    private var fieldsInfo = listOf<UsedeskMessageAgentText.FieldInfo>()
     private var form: UsedeskForm? = null
 
     private fun getItems(
@@ -71,7 +72,7 @@ internal class MessageFormAdapter(
         val oldItems = items
         items = getItems(buttons, form)
         when {
-            form != null && oldForm?.id == form.id -> if (oldForm.state != form.state) {
+            form != null && oldForm?.id == form.id -> if (oldItems != items) {
                 DiffUtil.calculateDiff(
                     object : DiffUtil.Callback() {
                         override fun getOldListSize() = oldItems.size
@@ -105,11 +106,14 @@ internal class MessageFormAdapter(
 
     @SuppressLint("NotifyDataSetChanged")
     fun update(messageAgentText: UsedeskMessageAgentText) {
-        if (messageId != messageAgentText.id) {
+        if (messageId != messageAgentText.id || buttons != messageAgentText.buttons ||
+            fieldsInfo != messageAgentText.fieldsInfo
+        ) {
             this.messageId = messageAgentText.id
             adapterScope.cancel()
             this.form = null
             this.buttons = messageAgentText.buttons
+            this.fieldsInfo = messageAgentText.fieldsInfo
             onUpdate(null)
             if (messageAgentText.fieldsInfo.isNotEmpty()) {
                 adapterScope = CoroutineScope(
@@ -187,6 +191,10 @@ internal class MessageFormAdapter(
     }
 
     override fun getItemCount() = items.size
+
+    override fun onViewRecycled(holder: BaseViewHolder) {
+        holder.recycle()
+    }
 
     sealed interface Item {
         data class ItemButton(val button: Button?) : Item

@@ -192,9 +192,9 @@ internal class MessagesReducer @Inject constructor(
         ) {
             usedeskChat.loadPreviousMessagesPage()
         }
-        val agentMessages = event.messagesRange
+        val visibleItems = event.messagesRange
             .map { chatItems.getOrNull(it) }
-        agentMessages.forEach {
+        visibleItems.forEach {
             val message = (it as? ChatItem.Message.Agent)?.message
             if (message is UsedeskMessageAgentText && message.fieldsInfo.isNotEmpty()) {
                 val form = formMap[message.id]
@@ -203,11 +203,10 @@ internal class MessagesReducer @Inject constructor(
                 }
             }
         }
-        val agentMessageShowed = agentMessages
-            .firstOrNull { it is ChatItem.Message.Agent }
+        val agentMessageShowed = visibleItems.filterIsInstance<ChatItem.Message.Agent>().firstOrNull()
         val newAgentIndexShowed = when (agentMessageShowed) {
             null -> this.agentMessageShowed
-            else -> min(this.agentMessageShowed, chatItems.indexOf(agentMessageShowed))
+            else -> min(this.agentMessageShowed, agentMessages.indexOf(agentMessageShowed))
         }
         return copy(
             fabToBottom = event.messagesRange.first > 0,
@@ -218,11 +217,12 @@ internal class MessagesReducer @Inject constructor(
     private fun State.messageDraft(event: Event.MessageDraft) =
         copy(messageDraft = event.messageDraft)
 
-    private fun State.getNewAgentIndexShowed(newAgentItems: List<ChatItem.Message.Agent>): Int =
-        when (val lastMessage = agentMessages.getOrNull(agentMessageShowed)) {
-            null -> 0
-            else -> newAgentItems.indexOfFirst { it.message.id == lastMessage.message.id }
-        }
+    private fun State.getNewAgentIndexShowed(newAgentItems: List<ChatItem.Message.Agent>): Int {
+        if (agentMessages.isEmpty()) return 0
+        val seenIds = agentMessages.asSequence().drop(agentMessageShowed).map { it.message.id }.toHashSet()
+        val firstRead = newAgentItems.indexOfFirst { it.message.id in seenIds }
+        return if (firstRead < 0) newAgentItems.size else firstRead
+    }
 
     private fun State.chatModel(event: Event.ChatModel): State = when {
         event.model.messages == messages &&
@@ -238,6 +238,10 @@ internal class MessagesReducer @Inject constructor(
             copy(
                 agentMessages = newAgentMessages,
                 chatItems = newChatItems,
+                fabToBottom = fabToBottom && event.model.messages.isNotEmpty(),
+                formSelector = formSelector?.takeIf { selector ->
+                    event.model.formMap[selector.formId]?.fields?.contains(selector.list) == true
+                },
                 formMap = event.model.formMap.map {
                     val stateForm = formMap[it.key]
                     it.key to when {
@@ -291,7 +295,7 @@ internal class MessagesReducer @Inject constructor(
                         set(Calendar.MILLISECOND, 0)
                         set(Calendar.SECOND, 0)
                         set(Calendar.MINUTE, 0)
-                        set(Calendar.HOUR, 0)
+                        set(Calendar.HOUR_OF_DAY, 0)
                     })
             }.toList()
 

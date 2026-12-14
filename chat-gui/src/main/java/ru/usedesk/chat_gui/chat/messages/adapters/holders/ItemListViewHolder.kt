@@ -1,7 +1,6 @@
 package ru.usedesk.chat_gui.chat.messages.adapters.holders
 
 import androidx.core.text.HtmlCompat
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -24,10 +23,9 @@ internal class ItemListViewHolder(
     private val backgroundSimple = binding.styleValues.getId(commonR.attr.usedesk_drawable_1)
     private val backgroundError = binding.styleValues.getId(commonR.attr.usedesk_drawable_2)
 
-    override fun bind(
+    override fun bindItem(
         messageId: String,
         item: Item,
-        scope: CoroutineScope,
         stateFlow: StateFlow<MessagesViewModel.State>
     ) {
         item as ItemList
@@ -37,7 +35,8 @@ internal class ItemListViewHolder(
         stateFlow.onEach { state ->
             val form = state.formMap[messageId]
             if (form != null) {
-                val newList = form.fields.first { it.id == item.fieldId } as Field.List
+                val newList = form.fields.firstOrNull { it.id == item.fieldId } as? Field.List
+                    ?: return@onEach
                 val newParentList =
                     form.fields.firstOrNull { it.id == newList.parentId } as? Field.List
                 val newFormState = form.state

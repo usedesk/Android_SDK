@@ -12,11 +12,12 @@ import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okio.BufferedSink
 import ru.usedesk.common_sdk.api.multipart.UsedeskMultipartConverter.FileBytes
+import ru.usedesk.common_sdk.api.multipart.UsedeskMultipartConverter.UploadFile
 import ru.usedesk.common_sdk.utils.UsedeskFileUtil.getFileName
 import ru.usedesk.common_sdk.utils.UsedeskFileUtil.getMimeType
+import javax.inject.Inject
 import java.io.File
 import java.io.FileInputStream
-import javax.inject.Inject
 
 internal class MultipartConverter @Inject constructor(
     private val contentResolver: ContentResolver
@@ -27,17 +28,8 @@ internal class MultipartConverter @Inject constructor(
     ) = when (val value = pair.second) {
         is String -> MultipartBody.Part.createFormData(pair.first, value)
         is Long -> MultipartBody.Part.createFormData(pair.first, value.toString())
-        is Uri -> {
-            val mimeType = contentResolver.getMimeType(value)
-            val mediaType = mimeType.toMediaTypeOrNull()
-            val name = contentResolver.getFileName(value)
-            val body = ProgressRequestBody(
-                value.toFile(),
-                mediaType,
-                progressFlow
-            )
-            MultipartBody.Part.createFormData(pair.first, name, body)
-        }
+        is Uri -> filePart(pair.first, value, "", "", progressFlow)
+        is UploadFile -> filePart(pair.first, value.uri, value.name, value.mimeType, progressFlow)
         is FileBytes -> {
             val uri = value.originalFile.toUri()
             val mimeType = contentResolver.getMimeType(uri)
@@ -47,6 +39,18 @@ internal class MultipartConverter @Inject constructor(
             MultipartBody.Part.createFormData(pair.first, name, requestBody)
         }
         else -> null
+    }
+
+    private fun filePart(
+        field: String,
+        uri: Uri,
+        name: String,
+        mimeType: String,
+        progressFlow: MutableStateFlow<Pair<Long, Long>>?
+    ): MultipartBody.Part {
+        val type = mimeType.toMediaTypeOrNull() ?: contentResolver.getMimeType(uri).toMediaTypeOrNull()
+        val body = ProgressRequestBody(uri.toFile(), type, progressFlow)
+        return MultipartBody.Part.createFormData(field, name.ifBlank { contentResolver.getFileName(uri) }, body)
     }
 }
 

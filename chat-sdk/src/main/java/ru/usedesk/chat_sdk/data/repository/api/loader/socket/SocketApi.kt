@@ -71,6 +71,7 @@ internal class SocketApi @Inject constructor(
         fun onException(exception: Exception)
         fun onInited(initChatResponse: SocketResponse.Inited)
         fun onNew(messageResponse: SocketResponse.AddMessage)
+        fun onMessageChanged(change: SocketResponse.ChangeMessage.Change)
         fun onSetEmailSuccess()
     }
 }

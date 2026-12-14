@@ -31,9 +31,8 @@ fun ImageView.showImage(
             )
         ).into(this)
     } else {
-        if (errorResId != 0) {
-            setImageResource(errorResId)
-        }
+        Glide.with(this).clear(this)
+        setImageResource(errorResId)
     }
 }
 

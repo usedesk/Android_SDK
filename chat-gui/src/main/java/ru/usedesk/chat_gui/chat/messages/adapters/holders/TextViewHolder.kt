@@ -3,7 +3,6 @@ package ru.usedesk.chat_gui.chat.messages.adapters.holders
 import android.text.InputType
 import androidx.core.text.HtmlCompat
 import androidx.core.widget.addTextChangedListener
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -33,10 +32,9 @@ internal class TextViewHolder(
         }
     }
 
-    override fun bind(
+    override fun bindItem(
         messageId: String,
         item: Item,
-        scope: CoroutineScope,
         stateFlow: StateFlow<MessagesViewModel.State>
     ) {
         item as Item.ItemText
@@ -87,7 +85,8 @@ internal class TextViewHolder(
         stateFlow.onEach { state ->
             val form = state.formMap[messageId]
             if (form != null) {
-                val newText = form.fields.first { it.id == item.fieldId } as Field.Text
+                val newText = form.fields.firstOrNull { it.id == item.fieldId } as? Field.Text
+                    ?: return@onEach
                 val newFormState = form.state
                 if (formState != newFormState || fieldText.hasError != newText.hasError) {
                     fieldText = newText

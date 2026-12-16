@@ -12,7 +12,9 @@ import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.core.net.toUri
+import androidx.fragment.app.FragmentManager
 import androidx.fragment.app.viewModels
+import androidx.navigation.fragment.NavHostFragment
 import eightbitlab.com.blurview.BlurView
 import eightbitlab.com.blurview.RenderEffectBlur
 import eightbitlab.com.blurview.RenderScriptBlur
@@ -98,6 +100,7 @@ class UsedeskShowFileScreen : UsedeskFragment() {
         argsGetParcelable<UsedeskFile>(FILE_KEY)?.let(viewModel::setFile)
 
         viewModel.modelFlow.onEachWithOld { old, new ->
+            if (new.close != null) return@onEachWithOld closeIfRemoved()
             if (old?.file != new.file ||
                 old?.error != new.error && !new.error
             ) {
@@ -134,6 +137,47 @@ class UsedeskShowFileScreen : UsedeskFragment() {
                 binding.lBottom.fadeVisibility(new.panelShow, animated, bottomAlpha)
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        closeIfRemoved()
+    }
+
+    override fun onHiddenChanged(hidden: Boolean) {
+        super.onHiddenChanged(hidden)
+        if (!hidden && isResumed) closeIfRemoved()
+    }
+
+    private fun closeIfRemoved() {
+        val close = viewModel.modelFlow.value.close ?: return
+        val currentView = view ?: return
+        currentView.post {
+            if (view !== currentView || !isResumed || !isVisible) return@post
+            val manager = parentFragmentManager
+            if (manager.isStateSaved || manager.fragments.lastOrNull { it.isVisible } !== this) return@post
+            val host = parentFragment as? NavHostFragment
+            val entry = if (manager.backStackEntryCount > 0) {
+                manager.getBackStackEntryAt(manager.backStackEntryCount - 1)
+            } else null
+            when {
+                host != null && manager.primaryNavigationFragment !== this -> return@post
+                host?.navController?.previousBackStackEntry != null ->
+                    close.use { host.navController.popBackStack() }
+                host == null && entry?.name == javaClass.name ->
+                    close.use { manager.popBackStack(entry.id, FragmentManager.POP_BACK_STACK_INCLUSIVE) }
+                else -> showRemovedFile()
+            }
+        }
+    }
+
+    private fun showRemovedFile() {
+        showInstead(binding.lImage, binding.lFile, false)
+        binding.tvTitle.text = null
+        binding.tvFileName.setText(chatR.string.usedesk_message_deleted)
+        binding.tvFileSize.text = null
+        binding.lBottom.fadeVisibility(false, false, bottomAlpha)
+        binding.lToolbar.fadeVisibility(true, false, toolbarAlpha)
     }
 
     private fun View.fadeVisibility(show: Boolean, animated: Boolean, shownAlpha: Float) {

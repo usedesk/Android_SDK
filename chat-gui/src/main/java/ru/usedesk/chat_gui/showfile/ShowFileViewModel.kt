@@ -16,7 +16,7 @@ internal class ShowFileViewModel : UsedeskViewModel<ShowFileViewModel.Model>(Mod
     private val chat = UsedeskChatSdk.getInstance()
 
     fun setFile(file: UsedeskFile) {
-        if (modelFlow.value.file != null) return
+        if (modelFlow.value.file != null || modelFlow.value.close != null) return
         setModel { copy(file = file) }
         chat?.addActionListener(this)
     }
@@ -49,7 +49,7 @@ internal class ShowFileViewModel : UsedeskViewModel<ShowFileViewModel.Model>(Mod
         if (removedMessages.any { it === opened } ||
             removedMessages.any(::matches) && model.messages.none(::matches)
         ) {
-            setModel { copy(close = UsedeskEvent(Unit)) }
+            setModel { copy(file = null, close = UsedeskEvent(Unit)) }
         }
     }
 

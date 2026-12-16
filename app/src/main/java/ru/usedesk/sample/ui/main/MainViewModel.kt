@@ -10,7 +10,7 @@ import ru.usedesk.sample.ui.main.MainViewModel.Model
 class MainViewModel : UsedeskViewModel<Model>(Model()) {
     private val configurationRepository = ServiceLocator.instance.configurationRepository
 
-    private var downloadFile: DownloadFile? = null
+    internal val downloads = ChatDownloads(mainScope, ServiceLocator.instance.downloadManager)
 
     init {
         configurationRepository.configurationFlow.launchCollect {
@@ -34,15 +34,9 @@ class MainViewModel : UsedeskViewModel<Model>(Model()) {
         }
     }
 
-    fun setDownloadFile(downloadFile: DownloadFile) {
-        this.downloadFile = downloadFile
-    }
-
-    fun useDownloadFile(onDownloadFile: (DownloadFile) -> Unit) {
-        downloadFile?.let {
-            downloadFile = null
-            onDownloadFile(it)
-        }
+    override fun onCleared() {
+        downloads.clear()
+        super.onCleared()
     }
 
     fun onClientToken(clientToken: String) {
@@ -57,10 +51,5 @@ class MainViewModel : UsedeskViewModel<Model>(Model()) {
         val configuration: Configuration = Configuration(),
         val error: UsedeskEvent<String>? = null,
         val goSdk: UsedeskEvent<Any>? = null
-    )
-
-    data class DownloadFile(
-        val url: String,
-        val name: String
     )
 }

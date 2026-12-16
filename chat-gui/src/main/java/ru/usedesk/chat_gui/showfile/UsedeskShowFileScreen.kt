@@ -23,6 +23,7 @@ import ru.usedesk.chat_sdk.entity.UsedeskFile
 import ru.usedesk.common_gui.UsedeskBinding
 import ru.usedesk.common_gui.UsedeskFragment
 import ru.usedesk.common_gui.UsedeskResourceManager
+import ru.usedesk.common_gui.clearImage
 import ru.usedesk.common_gui.hideKeyboard
 import ru.usedesk.common_gui.inflateItem
 import ru.usedesk.common_gui.insetsAsPaddings
@@ -100,7 +101,15 @@ class UsedeskShowFileScreen : UsedeskFragment() {
         argsGetParcelable<UsedeskFile>(FILE_KEY)?.let(viewModel::setFile)
 
         viewModel.modelFlow.onEachWithOld { old, new ->
-            if (new.close != null) return@onEachWithOld closeIfRemoved()
+            if (new.close != null) {
+                binding.ivDownload.isEnabled = false
+                binding.ivShare.isEnabled = false
+                binding.ivBack.isEnabled = false
+                binding.ivError.isEnabled = false
+                binding.ivImage.isEnabled = false
+                binding.ivImage.clearImage()
+                return@onEachWithOld closeIfRemoved()
+            }
             if (old?.file != new.file ||
                 old?.error != new.error && !new.error
             ) {
@@ -162,22 +171,13 @@ class UsedeskShowFileScreen : UsedeskFragment() {
             } else null
             when {
                 host != null && manager.primaryNavigationFragment !== this -> return@post
-                host?.navController?.previousBackStackEntry != null ->
+                host != null ->
                     close.use { host.navController.popBackStack() }
-                host == null && entry?.name == javaClass.name ->
+                entry?.name == javaClass.name ->
                     close.use { manager.popBackStack(entry.id, FragmentManager.POP_BACK_STACK_INCLUSIVE) }
-                else -> showRemovedFile()
+                else -> close.use { manager.beginTransaction().remove(this).commit() }
             }
         }
-    }
-
-    private fun showRemovedFile() {
-        showInstead(binding.lImage, binding.lFile, false)
-        binding.tvTitle.text = null
-        binding.tvFileName.setText(chatR.string.usedesk_message_deleted)
-        binding.tvFileSize.text = null
-        binding.lBottom.fadeVisibility(false, false, bottomAlpha)
-        binding.lToolbar.fadeVisibility(true, false, toolbarAlpha)
     }
 
     private fun View.fadeVisibility(show: Boolean, animated: Boolean, shownAlpha: Float) {

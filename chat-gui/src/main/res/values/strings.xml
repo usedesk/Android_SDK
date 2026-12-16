@@ -20,7 +20,6 @@
     <string name="usedesk_dangerous_file" translatable="false">@string/usedesk_string_dangerous_file</string>
     <string name="usedesk_send_again" translatable="false">@string/usedesk_string_send_again</string>
     <string name="usedesk_delete_message" translatable="false">@string/usedesk_string_delete_message</string>
-    <string name="usedesk_message_deleted" translatable="false">@string/usedesk_string_message_deleted</string>
     <string name="usedesk_download" translatable="false">@string/usedesk_string_download</string>
     <string name="usedesk_file_size_exceeds" translatable="false">@string/usedesk_string_file_size_exceeds</string>
     <string name="usedesk_files_size_exceeds" translatable="false">@string/usedesk_string_files_size_exceeds</string>
@@ -46,7 +45,6 @@
     <string name="usedesk_string_dangerous_file">This type of file can harm</string>
     <string name="usedesk_string_send_again">Resend</string>
     <string name="usedesk_string_delete_message">Delete message</string>
-    <string name="usedesk_string_message_deleted">Message deleted</string>
     <string name="usedesk_string_download">Download</string>
     <string name="usedesk_string_file_size_exceeds">File size exceeds %dMB:</string>
     <string name="usedesk_string_files_size_exceeds">Files size exceeds %dMB:</string>

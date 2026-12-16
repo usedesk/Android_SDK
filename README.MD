@@ -188,6 +188,7 @@ Example:
 override fun onFileClick(usedeskFile: UsedeskFile) {
   supportFragmentManager.beginTransaction()
     .replace(R.id.container, UsedeskShowFileScreen.newInstance(usedeskFile))
+    .addToBackStack(UsedeskShowFileScreen::class.java.name)
     .commit()
   //or
   navController.navigate(
@@ -196,6 +197,10 @@ override fun onFileClick(usedeskFile: UsedeskFile) {
   )
 }
 ```
+
+When an agent deletes the message containing the open file or image, `UsedeskShowFileScreen` returns to the chat. Open it with a `NavController` or name the `FragmentManager` back stack entry as shown above. Without a matching entry, the viewer hides the file and displays “Message deleted”. Your app controls navigation in that case.
+
+For a custom viewer, handle `removedMessages` in `UsedeskActionListener.onModel`.
 
 3) Implement the [UsedeskOnDownloadListener](https://github.com/usedesk/Android_SDK/tree/master/chat-gui/src/main/java/ru/usedesk/chat_gui/UsedeskOnDownloadListener.kt) interface as a parent by overriding the
    `onDownload` method.

@@ -188,6 +188,7 @@ navController.navigate(
 override fun onFileClick(usedeskFile: UsedeskFile) {
   supportFragmentManager.beginTransaction()
     .replace(R.id.container, UsedeskShowFileScreen.newInstance(usedeskFile))
+    .addToBackStack(UsedeskShowFileScreen::class.java.name)
     .commit()
   //или
   navController.navigate(
@@ -196,6 +197,10 @@ override fun onFileClick(usedeskFile: UsedeskFile) {
   )
 }
 ```
+
+Если оператор удалит сообщение с открытым файлом или изображением, `UsedeskShowFileScreen` вернётся в чат. Для этого откройте экран через `NavController` или назовите транзакцию `FragmentManager` как в примере. Без такого стека экран скроет файл и покажет «Сообщение удалено». Навигация останется за приложением.
+
+В собственном просмотрщике обрабатывайте `removedMessages` в `UsedeskActionListener.onModel`.
 
 3) Реализовать интерфейс [UsedeskOnDownloadListener](https://github.com/usedesk/Android_SDK/tree/master/chat-gui/src/main/java/ru/usedesk/chat_gui/UsedeskOnDownloadListener.kt) родителем, переопределив метод
    `onDownload`.

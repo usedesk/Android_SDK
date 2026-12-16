@@ -38,6 +38,19 @@ class ShowFileViewModelTest {
     }
 
     @Test
+    fun removedFileCannotBeDownloadedAgainWhenTheViewIsRecreated() {
+        viewer.setFile(file)
+        update(opened)
+        update(removed = listOf(opened))
+        assertNull(viewer.modelFlow.value.file)
+        viewer.setFile(file.copy())
+        viewer.onRetryPreview()
+        viewer.onLoaded(true)
+        assertNull(viewer.modelFlow.value.file)
+        assertNotNull(viewer.modelFlow.value.close)
+    }
+
+    @Test
     fun restoredFileClosesAfterHistoryReload() {
         viewer.setFile(file.copy())
         update(opened)

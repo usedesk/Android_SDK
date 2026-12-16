@@ -2,8 +2,11 @@ package ru.usedesk.sample.ui.main
 
 import android.Manifest
 import android.app.DownloadManager
+import android.content.BroadcastReceiver
 import android.content.ContentResolver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
@@ -16,6 +19,7 @@ import androidx.activity.viewModels
 import androidx.annotation.IdRes
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -42,6 +46,7 @@ import ru.usedesk.knowledgebase_gui.screen.UsedeskKnowledgeBaseScreen.DeepLink
 import ru.usedesk.knowledgebase_gui.screen.UsedeskKnowledgeBaseTheme
 import ru.usedesk.knowledgebase_gui.screen.UsedeskOnSupportClickListener
 import ru.usedesk.knowledgebase_gui.screen.UsedeskOnWebUrlListener
+import ru.usedesk.sample.ServiceLocator
 import ru.usedesk.sample.databinding.ActivityMainBinding
 import ru.usedesk.sample.model.configuration.entity.Configuration
 import ru.usedesk.sample.service.CustomForegroundNotificationsService
@@ -69,6 +74,12 @@ class MainActivity : AppCompatActivity(),
     private lateinit var navController: NavController
 
     private var permissionDownloadResult: ActivityResultLauncher<String>? = null
+
+    private val downloadReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            viewModel.downloads.finished(intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1))
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val materialComponents = viewModel.modelFlow.value.configuration.common.materialComponents
@@ -100,6 +111,20 @@ class MainActivity : AppCompatActivity(),
         navHostFragment =
             supportFragmentManager.findFragmentById(sampleR.id.container) as NavHostFragment
         navController = navHostFragment.navController
+        navController.addOnDestinationChangedListener { _, destination, _ ->
+            if (destination.id != sampleR.id.dest_usedeskShowFileScreen) {
+                viewModel.downloads.openedFile = null
+            }
+            if (destination.id == sampleR.id.dest_configurationScreen ||
+                destination.id == sampleR.id.dest_usedeskKnowledgeBaseScreen
+            ) viewModel.downloads.clear()
+        }
+        ContextCompat.registerReceiver(
+            this,
+            downloadReceiver,
+            IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
+            ContextCompat.RECEIVER_EXPORTED
+        )
 
         viewModel.modelFlow.onEachWithOld(lifecycleScope) { old, new ->
             if (old?.configuration != new.configuration) {
@@ -158,6 +183,7 @@ class MainActivity : AppCompatActivity(),
             if (isGranted) {
                 downloadFile()
             } else {
+                viewModel.downloads.permissionDenied()
                 val snackbarStyleId = UsedeskResourceManager.getResourceId(
                     commonR.style.Usedesk_Common_No_Permission_Snackbar
                 )
@@ -205,27 +231,26 @@ class MainActivity : AppCompatActivity(),
     override fun onDestroy() {
         super.onDestroy()
 
+        unregisterReceiver(downloadReceiver)
         permissionDownloadResult?.unregister()
         permissionDownloadResult = null
     }
 
     private fun downloadFile() {
-        viewModel.useDownloadFile { downloadFile ->
+        viewModel.downloads.start { url, name ->
             try {
-                val downloadManager =
-                    getSystemService(DOWNLOAD_SERVICE) as DownloadManager
-                val uri = downloadFile.url.toUri()
-                when (uri.scheme) {
+                val uri = url.toUri()
+                val id = when (uri.scheme) {
                     ContentResolver.SCHEME_FILE,
                     ContentResolver.SCHEME_CONTENT -> contentResolver.openInputStream(uri)
                         .use { inputStream ->
                             if (inputStream == null) {
-                                throw UsedeskDataNotFoundException("Can't read file: ${downloadFile.url}")
+                                throw UsedeskDataNotFoundException("Can't read file: $url")
                             }
                             val outputPath = Environment.getExternalStoragePublicDirectory(
                                 Environment.DIRECTORY_DOWNLOADS
                             )
-                            var outputFile = File(outputPath, downloadFile.name)
+                            var outputFile = File(outputPath, name)
                             val fileName = outputFile.nameWithoutExtension
                             val fileExtension = outputFile.extension
                             var count = 0
@@ -242,23 +267,26 @@ class MainActivity : AppCompatActivity(),
                                 outputFile = File(outputPath, name)
                             }
                             FileOutputStream(outputFile).use(inputStream::copyTo)
+                            null
                         }
-                    else -> downloadManager.enqueue(
+                    else -> ServiceLocator.instance.downloadManager.enqueue(
                         DownloadManager.Request(uri)
                             .setAllowedNetworkTypes(DownloadManager.Request.NETWORK_WIFI or DownloadManager.Request.NETWORK_MOBILE)
-                            .setTitle(downloadFile.name)
+                            .setTitle(name)
                             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
                             .setAllowedOverMetered(true)
                             .setAllowedOverRoaming(false)
                             .setDestinationInExternalPublicDir(
                                 Environment.DIRECTORY_DOWNLOADS,
-                                downloadFile.name
+                                name
                             )
                     )
                 }
-                fileToast(sampleR.string.download_started, downloadFile.name)
+                fileToast(sampleR.string.download_started, name)
+                id
             } catch (e: Exception) {
-                fileToast(sampleR.string.download_failed, downloadFile.name)
+                fileToast(sampleR.string.download_failed, name)
+                null
             }
         }
     }
@@ -269,7 +297,7 @@ class MainActivity : AppCompatActivity(),
     }
 
     override fun onDownload(url: String, name: String) {
-        viewModel.setDownloadFile(MainViewModel.DownloadFile(url, name))
+        viewModel.downloads.prepare(url, name)
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             permissionDownloadResult?.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
@@ -303,6 +331,7 @@ class MainActivity : AppCompatActivity(),
     override fun onFullscreenChanged(fullscreen: Boolean) = fullscreenMode(fullscreen)
 
     override fun onFileClick(usedeskFile: UsedeskFile) {
+        viewModel.downloads.openedFile = usedeskFile
         navController.navigateSafe(
             sampleR.id.dest_usedeskChatScreen,
             sampleR.id.action_usedeskChatScreen_to_usedeskShowFileScreen,

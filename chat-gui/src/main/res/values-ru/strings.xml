@@ -20,7 +20,6 @@
     <string name="usedesk_string_dangerous_file">Файл этого типа может нанести вред</string>
     <string name="usedesk_string_send_again">Отправить повторно</string>
     <string name="usedesk_string_delete_message">Удалить сообщение</string>
-    <string name="usedesk_string_message_deleted">Сообщение удалено</string>
     <string name="usedesk_string_download">Скачать</string>
     <string name="usedesk_string_file_size_exceeds">Размер файла превышает %dМб:</string>
     <string name="usedesk_string_files_size_exceeds">Размер файлов превышает %dМб:</string>

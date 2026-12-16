@@ -2,6 +2,8 @@
 package ru.usedesk.chat_gui.chat.messages
 
 import android.net.Uri
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import ru.usedesk.chat_sdk.UsedeskChatSdk
 import ru.usedesk.chat_sdk.domain.UsedeskChat
@@ -10,8 +12,10 @@ import ru.usedesk.chat_sdk.entity.UsedeskFileInfo
 import ru.usedesk.chat_sdk.entity.UsedeskForm
 import ru.usedesk.chat_sdk.entity.UsedeskForm.Field
 import ru.usedesk.chat_sdk.entity.UsedeskMessage
+import ru.usedesk.chat_sdk.entity.UsedeskMessageAgentAudio
 import ru.usedesk.chat_sdk.entity.UsedeskMessageAgentText
 import ru.usedesk.chat_sdk.entity.UsedeskMessageAgentText.Button
+import ru.usedesk.chat_sdk.entity.UsedeskMessageAgentVideo
 import ru.usedesk.chat_sdk.entity.UsedeskMessageDraft
 import ru.usedesk.common_gui.UsedeskViewModel
 import ru.usedesk.common_sdk.entity.UsedeskEvent
@@ -23,6 +27,9 @@ internal class MessagesViewModel @Inject constructor(
     private val messagesReducer: MessagesReducer
 ) : UsedeskViewModel<MessagesViewModel.State>(State()) {
 
+    private val removedMedia = Channel<String>(Channel.BUFFERED)
+    val removedMediaUrls = removedMedia.receiveAsFlow()
+
     private val actionListener: UsedeskActionListener = object : UsedeskActionListener {
         override fun onModel(
             model: UsedeskChat.Model,
@@ -32,6 +39,11 @@ internal class MessagesViewModel @Inject constructor(
         ) {
             mainScope.launch {
                 onEvent(Event.ChatModel(model))
+                for (message in removedMessages) {
+                    if (message is UsedeskMessageAgentAudio || message is UsedeskMessageAgentVideo) {
+                        removedMedia.send(message.file.content)
+                    }
+                }
             }
         }
     }

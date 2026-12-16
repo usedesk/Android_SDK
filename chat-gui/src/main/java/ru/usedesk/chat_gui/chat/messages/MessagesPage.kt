@@ -14,6 +14,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.util.UnstableApi
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.floatingactionbutton.FloatingActionButton
+import kotlinx.coroutines.launch
 import ru.usedesk.chat_gui.UsedeskOnAttachmentClickListener
 import ru.usedesk.chat_gui.UsedeskOnDownloadListener
 import ru.usedesk.chat_gui.UsedeskOnFileClickListener
@@ -203,6 +204,9 @@ internal class MessagesPage : UsedeskFragment() {
         }
 
         val mediaPlayerAdapter = findParent<UsedeskChatScreen>()!!.mediaPlayerAdapter
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewModel.removedMediaUrls.collect(mediaPlayerAdapter::onMediaRemoved)
+        }
 
         messagesAdapter = MessagesAdapter(
             recyclerView = binding.rvMessages,

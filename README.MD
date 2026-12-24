@@ -188,6 +188,7 @@ Example:
 override fun onFileClick(usedeskFile: UsedeskFile) {
   supportFragmentManager.beginTransaction()
     .replace(R.id.container, UsedeskShowFileScreen.newInstance(usedeskFile))
+    .addToBackStack(UsedeskShowFileScreen::class.java.name)
     .commit()
   //or
   navController.navigate(
@@ -197,8 +198,14 @@ override fun onFileClick(usedeskFile: UsedeskFile) {
 }
 ```
 
+When an agent deletes the message containing the open file or image, `UsedeskShowFileScreen` disables the controls and closes. To return to the chat, use a `NavController` or the named `FragmentManager` back stack entry shown above. Calling `replace()` without adding the transaction to the back stack discards the previous fragment.
+
+For a custom viewer, handle `removedMessages` in `UsedeskActionListener.onModel`.
+
 3) Implement the [UsedeskOnDownloadListener](https://github.com/usedesk/Android_SDK/tree/master/chat-gui/src/main/java/ru/usedesk/chat_gui/UsedeskOnDownloadListener.kt) interface as a parent by overriding the
    `onDownload` method.
+
+Your app owns the download. To cancel it on deletion, handle `removedMessages` in `UsedeskActionListener.onModel`. The [sample](app/src/main/java/ru/usedesk/sample/ui/main/ChatDownloads.kt) associates a message with a specific `DownloadManager` request and checks its status before cancellation.
 
 4) To bind a ViewModel lifecycle to a parent, you need to implement the [UsedeskChatViewModelStoreOwner](https://github.com/usedesk/Android_SDK/tree/master/chat-gui/src/main/java/ru/usedesk/chat_gui/chat/UsedeskChatViewModelStoreOwner.kt) interface
 
